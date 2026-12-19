@@ -680,9 +680,9 @@ input,textarea{font-family:inherit;color:inherit;}
 .yb-note .year-empty{padding:18px 4px;}
 
 @media (max-width:760px){
-  #yearbook-book{min-height:520px;}
+  #yearbook-book{min-height:420px;}
   #yearbook-book .page{
-    display:block;width:50%;padding:11px 9px 12px;min-height:520px;
+    display:block;width:50%;padding:11px 9px 12px;min-height:420px;
   }
   #yearbook-book .page-left{
     border-right:1px solid var(--line);
@@ -706,4 +706,150 @@ input,textarea{font-family:inherit;color:inherit;}
   #yearbook-book .yb-note .year-empty{font-size:9.5px;}
   .year-bottom-bar{margin-top:8px;padding:6px 12px;}
   .year-bottom-bar select{font-size:13px;}
+}
+
+/* ===== 日记：心情 / 天气图标 ===== */
+.diary-icons{display:flex;flex-direction:column;gap:9px;}
+.icon-group{display:flex;flex-direction:column;gap:4px;}
+.icon-label{
+  font-family:var(--sans);font-size:9px;letter-spacing:.14em;
+  color:var(--muted);padding-left:2px;
+}
+.mood-row,.weather-row{display:flex;flex-wrap:wrap;gap:5px;}
+.mood-row button,.weather-row button{
+  width:31px;height:31px;flex:none;padding:0;border-radius:9px;
+  border:1px solid var(--line);background:rgba(255,250,240,.72);
+  font-size:15px;line-height:1;cursor:pointer;display:grid;place-items:center;
+  transition:background .15s ease,border-color .15s ease,transform .12s ease;
+}
+.mood-row button:active,.weather-row button:active{transform:scale(.94);}
+.mood-row button.active,.weather-row button.active{
+  background:rgba(201,168,106,.24);border-color:var(--gold);
+  box-shadow:0 2px 8px rgba(201,168,106,.18);
+}
+
+/* ===== 任务分配日期：日历弹层 ===== */
+.cal-head{
+  display:flex;align-items:center;justify-content:space-between;
+  margin:4px 0 8px;
+}
+.cal-head button{
+  width:30px;height:30px;border-radius:50%;border:1px solid var(--line);
+  background:#fff;color:var(--accent);font-size:18px;line-height:1;cursor:pointer;
+}
+.cal-head span{font-size:14px;font-weight:600;letter-spacing:.04em;}
+.cal-weekdays,.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;}
+.cal-weekdays span{
+  text-align:center;font-family:var(--sans);font-size:9px;
+  color:var(--muted);padding:2px 0 4px;
+}
+.cal-cell{
+  position:relative;height:34px;border-radius:8px;
+  border:1px solid transparent;background:rgba(255,255,255,.45);
+  font-family:var(--sans);font-size:11px;color:var(--ink-soft);
+  cursor:pointer;padding:0;display:grid;place-items:center;
+}
+.cal-cell.empty{background:transparent;border-color:transparent;cursor:default;}
+.cal-cell.today{outline:1px solid var(--gold);}
+.cal-cell.selected{background:var(--accent);color:#fff8ec;border-color:var(--accent);}
+.cal-dots{
+  position:absolute;bottom:2px;left:50%;transform:translateX(-50%);
+  font-style:normal;font-size:7px;line-height:1;letter-spacing:1px;
+  color:var(--accent);
+}
+.cal-cell.selected .cal-dots{color:#fff8ec;}
+.cal-selected{
+  text-align:center;font-family:var(--sans);font-size:10.5px;
+  color:var(--muted);margin:8px 0 4px;
+}
+.cal-new{display:flex;gap:6px;margin:4px 0 8px;}
+.cal-new input{
+  flex:1;min-width:0;height:34px;border-radius:8px;
+  border:1px solid var(--line);background:#fff;padding:0 9px;
+  font-size:12px;outline:none;
+}
+.cal-new button{
+  width:34px;height:34px;border-radius:8px;border:none;
+  background:var(--accent);color:#fff8ec;font-size:17px;cursor:pointer;
+}
+
+/* ===== 年记：封面 + 双日页面 ===== */
+#view-yearbook{
+  background:#faf8f2;
+  margin:-2px -10px 0;
+  padding:2px 10px 10px;
+  border-radius:0 0 18px 18px;
+}
+#view-yearbook.cover-mode .year-head .week-arrow{visibility:hidden;}
+.yearbook-stage{
+  display:flex;align-items:center;justify-content:center;
+  min-height:430px;padding:6px 0;
+}
+.yearbook-stage.is-cover .ybook-open-wrap{display:none;}
+.yearbook-stage.is-open .ybook-cover-wrap{display:none;}
+.ybook-cover-wrap{display:flex;justify-content:center;width:100%;}
+.yearbook-stage > .book-wrap{width:100%;}
+.ybook-cover{
+  position:relative;width:215px;height:310px;
+  border-radius:4px 10px 10px 4px;
+  background:
+    repeating-linear-gradient(90deg, rgba(255,255,255,.28) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(0deg, rgba(150,130,90,.08) 0 1px, transparent 1px 4px),
+    #ece7d8;
+  box-shadow:0 18px 35px rgba(80,64,40,.22), inset 0 0 0 1px rgba(255,255,255,.55);
+  cursor:pointer;display:flex;align-items:center;justify-content:center;
+  transform:perspective(900px) rotateY(-4deg);
+  transition:transform .18s ease;
+}
+.ybook-cover:active{transform:perspective(900px) rotateY(-1deg) scale(.985);}
+.ybook-spine{
+  position:absolute;left:0;top:0;bottom:0;width:14px;
+  background:linear-gradient(90deg, rgba(120,100,70,.18), rgba(255,255,255,.22), rgba(120,100,70,.08));
+  border-radius:4px 0 0 4px;
+}
+.ybook-cover-year{
+  font-family:var(--serif);font-size:34px;letter-spacing:.12em;color:#4b4337;
+}
+.ybook-cover-hint{
+  position:absolute;left:0;right:0;bottom:18px;text-align:center;
+  font-family:var(--sans);font-size:10px;letter-spacing:.14em;color:var(--muted);
+}
+#yearbook-book{
+  min-height:420px;border-radius:5px 8px 8px 5px;
+  box-shadow:0 14px 30px rgba(80,64,40,.18), 0 0 0 1px rgba(190,160,110,.18);
+}
+#yearbook-book .page{min-height:420px;padding:13px 12px;background:#fffdf8;}
+#yearbook-book .page-left{box-shadow:inset -14px 0 18px -18px rgba(96,68,28,.28);}
+#yearbook-book .page-right{box-shadow:inset 14px 0 18px -18px rgba(96,68,28,.20);}
+.yb-day-body{display:flex;flex-direction:column;gap:7px;}
+.yb-section-label{
+  font-family:var(--sans);font-size:9px;letter-spacing:.16em;
+  color:var(--gold);margin-bottom:3px;
+}
+.yb-plan-list{display:flex;flex-direction:column;gap:3px;}
+.yb-done-card{
+  border:1px solid var(--line);border-radius:8px;
+  padding:7px 8px;background:rgba(255,255,255,.58);
+}
+.yb-done-title{
+  font-family:var(--sans);font-size:10px;font-weight:600;
+  color:var(--ink-soft);margin-bottom:3px;
+}
+.yb-done-item{font-size:10px;line-height:1.45;color:var(--ink-soft);}
+.yb-diary-text{
+  font-size:11px;line-height:1.65;white-space:pre-wrap;
+  word-break:break-word;color:var(--ink-soft);
+}
+@media (max-width:760px){
+  #view-yearbook{margin-left:-10px;margin-right:-10px;padding-left:10px;padding-right:10px;}
+  .yearbook-stage{min-height:420px;}
+  #yearbook-book{min-height:420px;}
+  #yearbook-book .page{min-height:420px;padding:11px 9px 12px;}
+  .yb-done-title{font-size:9px;}
+  .yb-done-item{font-size:9px;}
+  .yb-diary-text{font-size:10px;line-height:1.6;}
+  .mood-row button,.weather-row button{width:28px;height:28px;font-size:14px;}
+  .diary-side{flex-direction:column;align-items:stretch;}
+  .mood-row,.weather-row{flex:none;width:100%;}
+  .diary-icons{gap:7px;}
 }

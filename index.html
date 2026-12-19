@@ -99,11 +99,31 @@
             </label>
           </div>
           <aside class="diary-side">
-            <div class="mood-row" id="mood-row">
-              <button data-mood="😊" aria-label="开心">😊</button>
-              <button data-mood="😌" aria-label="平静">😌</button>
-              <button data-mood="🌧" aria-label="低落">🌧</button>
-              <button data-mood="🔥" aria-label="充实">🔥</button>
+            <div class="diary-icons">
+              <div class="icon-group">
+                <div class="icon-label">心情</div>
+                <div class="mood-row" id="mood-row">
+                  <button data-mood="😊" aria-label="开心">😊</button>
+                  <button data-mood="😌" aria-label="平静">😌</button>
+                  <button data-mood="😢" aria-label="难过">😢</button>
+                  <button data-mood="😤" aria-label="生气">😤</button>
+                  <button data-mood="🥰" aria-label="开心心动">🥰</button>
+                  <button data-mood="😴" aria-label="疲惫">😴</button>
+                </div>
+              </div>
+              <div class="icon-group">
+                <div class="icon-label">天气</div>
+                <div class="weather-row" id="weather-row">
+                  <button data-weather="☀️" aria-label="晴">☀️</button>
+                  <button data-weather="⛅" aria-label="多云">⛅</button>
+                  <button data-weather="🌧️" aria-label="雨">🌧️</button>
+                  <button data-weather="⛈️" aria-label="雷雨">⛈️</button>
+                  <button data-weather="❄️" aria-label="雪">❄️</button>
+                  <button data-weather="🌫️" aria-label="雾">🌫️</button>
+                  <button data-weather="🌙" aria-label="夜间">🌙</button>
+                  <button data-weather="🌪️" aria-label="大风">🌪️</button>
+                </div>
+              </div>
             </div>
             <div class="auto-cards" id="auto-cards"></div>
           </aside>
@@ -111,20 +131,29 @@
       </section>
 
       <!-- 年度日记本 -->
-      <section id="view-yearbook" class="view">
+      <section id="view-yearbook" class="view cover-mode">
         <div class="year-head">
-          <button id="year-prev" class="week-arrow" aria-label="上一周">‹</button>
+          <button id="year-prev" class="week-arrow" aria-label="上一天">‹</button>
           <div class="week-title">
             <h2 id="year-label"></h2>
             <span>YEARBOOK · 年度日记本</span>
           </div>
-          <button id="year-next" class="week-arrow" aria-label="下一周">›</button>
+          <button id="year-next" class="week-arrow" aria-label="下一天">›</button>
         </div>
-        <div class="book-wrap">
-          <div class="book" id="yearbook-book">
-            <div class="page page-left active" id="year-page-left"></div>
-            <div class="page page-right active" id="year-page-right"></div>
-            <div class="page-flip" aria-hidden="true"></div>
+        <div class="yearbook-stage is-cover" id="yearbook-stage">
+          <div class="ybook-cover-wrap" id="ybook-cover-wrap">
+            <div class="ybook-cover" id="ybook-cover" role="button" tabindex="0" aria-label="翻开年度日记本">
+              <span class="ybook-spine"></span>
+              <span class="ybook-cover-year" id="ybook-cover-year"></span>
+              <span class="ybook-cover-hint">点击翻开</span>
+            </div>
+          </div>
+          <div class="book-wrap ybook-open-wrap hidden" id="ybook-open-wrap">
+            <div class="book ybook" id="yearbook-book">
+              <div class="page page-left active" id="year-page-left"></div>
+              <div class="page page-right active" id="year-page-right"></div>
+              <div class="page-flip" aria-hidden="true"></div>
+            </div>
           </div>
         </div>
         <div class="year-bottom-bar">
@@ -132,7 +161,7 @@
           <select id="year-select" aria-label="切换年份"></select>
           <button id="year-back">返回</button>
         </div>
-        <p class="week-foot">左右滑动书本翻周，点日期查看当天，点右侧写日记</p>
+        <p class="week-foot" id="year-foot">点击封面翻开 · 底部可切换年份</p>
       </section>
 
       <!-- 灵感 -->

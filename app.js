@@ -470,62 +470,92 @@ function renderLists() {
   }).join('');
 }
 
-/* ---------- 渲染：年度日记本（周书本，左右双页） ---------- */
+/* ---------- 渲染：年度日记本（封面 + 每日双页） ---------- */
+let yearbookOpen = false;
+
+function dayPageHTML(day) {
+  const key = dateKey(day);
+  const weekStart = getMonday(day);
+  const data = getWeekData(weekKeyOf(weekStart));
+  const idx = (day.getDay() + 6) % 7;
+  const tasks = data.days[idx] || [];
+  const done = tasks.filter((t) => t.done);
+  const diary = state.diaries[key] || { text: '', mood: '', weather: '', images: [] };
+  const plan = tasks.length
+    ? `<div class="yb-plan"><div class="yb-section-label">计划</div><div class="yb-plan-list">${tasks.map((t) => `<div class="yb-task${t.done ? ' done' : ''}"><span class="yb-dot"></span><span>${esc(t.text)}</span></div>`).join('')}</div></div>`
+    : '';
+  const doneCard = done.length
+    ? `<div class="yb-done-card"><div class="yb-done-title">🐻 今日完成</div>${done.map((t) => `<div class="yb-done-item">· ${esc(t.text)}</div>`).join('')}</div>`
+    : '';
+  const diaryText = (diary.text || '').trim();
+  const images = diary.images || [];
+  const diaryHTML = (diaryText || images.length)
+    ? `${diaryText ? `<div class="yb-diary-text">${esc(diaryText)}</div>` : ''}${images.length ? `<div class="year-thumbs">${images.slice(0, 6).map(imageMarkup).join('')}</div>` : ''}`
+    : `<div class="year-empty">还没有写下这一天<br>点击这里开始记录</div>`;
+  const marks = [diary.mood, diary.weather].filter(Boolean).join(' · ');
+  return `<div class="yb-day-head">
+      <span class="yb-day-title">${day.getDate()} | ${DAY_NAMES[idx]}</span>
+      <span class="yb-day-sub">${day.getMonth() + 1} 月 ${day.getDate()} 日${marks ? ' · ' + esc(marks) : ''}</span>
+    </div>
+    <div class="yb-day-body">${plan}${doneCard}${diaryHTML}</div>`;
+}
+
 function renderYearbook() {
   const day = yearbookDate;
-  const weekStart = getMonday(day);
-  const weekKey = weekKeyOf(weekStart);
-  const data = getWeekData(weekKey);
   const y0 = day.getFullYear();
   $('#year-label').textContent = `${day.getMonth() + 1} 月`;
   const sel = $('#year-select');
-  let years = '';
-  for (let y = y0 - 5; y <= y0 + 5; y++) years += `<option value="${y}"${y === y0 ? ' selected' : ''}>${y}</option>`;
-  sel.innerHTML = years;
-
-  const left = DAY_NAMES.map((name, i) => {
-    const d = addDays(weekStart, i);
-    const tasks = data.days[i] || [];
-    const isSel = dateKey(d) === dateKey(day);
-    const isToday = dateKey(d) === dateKey(new Date());
-    const shown = tasks.slice(0, 3);
-    const more = tasks.length > 3 ? `<div class="yb-more">+${tasks.length - 3}</div>` : '';
-    return `<div class="yb-day${isSel ? ' selected' : ''}${isToday ? ' today' : ''}" data-date="${dateKey(d)}">
-      <div class="yb-day-meta"><span class="yb-day-num">${d.getDate()}</span><span class="yb-day-name">${name}</span></div>
-      <div class="yb-day-tasks">${shown.map((t) => `<div class="yb-task${t.done ? ' done' : ''}"><span class="yb-dot"></span><span>${esc(t.text)}</span></div>`).join('')}${more}</div>
-    </div>`;
-  }).join('');
-
-  const diary = state.diaries[dateKey(day)] || { text: '', mood: '', images: [] };
-  const hasContent = (diary.text || '').trim() || (diary.images || []).length;
-  const content = hasContent
-    ? `${esc(diary.text || '')}${(diary.images || []).length ? `<div class="year-thumbs">${diary.images.slice(0, 6).map(imageMarkup).join('')}</div>` : ''}`
-    : `<div class="year-empty">还没有写下这一天<br>点击这里开始记录</div>`;
-
-  $('#year-page-left').innerHTML = `<div class="year-page-head">
-      <span class="year-month-title">${weekStart.getMonth() + 1} 月 | 第${isoWeek(weekStart)}周</span>
-      <span class="year-page-count">${weekStart.getFullYear()}</span>
-    </div>
-    <div class="yb-days">${left}</div>`;
-  $('#year-page-right').innerHTML = `<div class="yb-day-head">
-      <span class="yb-day-title">${day.getDate()} | ${DAY_NAMES[(day.getDay() + 6) % 7]}</span>
-      <span class="yb-day-sub">${day.getMonth() + 1} 月 ${day.getDate()} 日${diary.mood ? ' · ' + diary.mood : ''}</span>
-    </div>
-    <div class="yb-note">${content}</div>`;
+  const years = new Set();
+  const nowYear = new Date().getFullYear();
+  for (let y = nowYear - 5; y <= nowYear + 5; y++) years.add(y);
+  years.add(y0);
+  sel.innerHTML = Array.from(years).sort((a, b) => b - a)
+    .map((y) => `<option value="${y}"${y === y0 ? ' selected' : ''}>${y}</option>`).join('');
+  $('#ybook-cover-year').textContent = y0;
+  const stage = $('#yearbook-stage');
+  stage.classList.toggle('is-cover', !yearbookOpen);
+  stage.classList.toggle('is-open', yearbookOpen);
+  $('#view-yearbook').classList.toggle('cover-mode', !yearbookOpen);
+  $('#ybook-open-wrap').classList.toggle('hidden', !yearbookOpen);
+  $('#year-page-left').innerHTML = dayPageHTML(day);
+  $('#year-page-right').innerHTML = dayPageHTML(addDays(day, 1));
   const book = $('#yearbook-book');
   book.classList.remove('single');
   $('#year-page-left').classList.add('active');
   $('#year-page-right').classList.add('active');
+  hydrateImages($('#year-page-left'));
   hydrateImages($('#year-page-right'));
+  const foot = $('#year-foot');
+  if (foot) foot.textContent = yearbookOpen ? '左右滑动书本翻日 · 点左/右页写日记' : '点击封面翻开 · 底部可切换年份';
 }
 
+function openYearbook() {
+  const today = new Date();
+  if (yearbookDate.getFullYear() === today.getFullYear()) {
+    yearbookDate = startOfDay(today);
+  } else {
+    const maxDay = new Date(yearbookDate.getFullYear(), today.getMonth() + 1, 0).getDate();
+    yearbookDate = new Date(yearbookDate.getFullYear(), today.getMonth(), Math.min(today.getDate(), maxDay));
+  }
+  yearbookOpen = true;
+  renderYearbook();
+}
+
+function closeYearbook() {
+  yearbookOpen = false;
+  renderYearbook();
+}
+
+let yearbookFlipAt = 0;
 function flipYearbook(delta) {
+  if (!yearbookOpen) return;
+  yearbookFlipAt = Date.now();
   const book = $('#yearbook-book');
   book.classList.remove('flipping');
   void book.offsetWidth;
   book.classList.add('flipping');
   setTimeout(() => {
-    yearbookDate = addDays(yearbookDate, delta * 7);
+    yearbookDate = addDays(yearbookDate, delta);
     renderYearbook();
   }, 180);
   setTimeout(() => book.classList.remove('flipping'), 700);
@@ -590,6 +620,7 @@ function renderDiary() {
     </div>`).join('');
   hydrateImages($('#diary-images'));
   $$('#mood-row button').forEach((b) => b.classList.toggle('active', b.dataset.mood === d.mood));
+  $$('#weather-row button').forEach((b) => b.classList.toggle('active', b.dataset.weather === d.weather));
   const cards = getCompletedOn(key);
   $('#auto-cards').innerHTML = `<div class="auto-cards-title">今日完成 · ${cards.length}</div>` +
     (cards.length
@@ -725,6 +756,152 @@ function addTaskToDay(day) {
   });
 }
 
+/* ---------- 日历：长按任务后分配到任意日期 ---------- */
+let calendarState = null;
+let calSwipeStart = null;
+
+function tasksOnDate(key) {
+  const date = parseDateKey(key);
+  const data = getWeekData(weekKeyOf(date));
+  return data.days[(date.getDay() + 6) % 7] || [];
+}
+
+function openCalendarForTask(taskId) {
+  const info = findWeekTask(taskId);
+  if (!info) return;
+  const today = new Date();
+  calendarState = {
+    taskId,
+    year: today.getFullYear(),
+    month: today.getMonth(),
+    selected: dateKey(today)
+  };
+  drawCalendarModal();
+}
+
+function changeCalendarMonth(delta) {
+  if (!calendarState) return;
+  let m = calendarState.month + delta;
+  let y = calendarState.year;
+  while (m < 0) { m += 12; y--; }
+  while (m > 11) { m -= 12; y++; }
+  calendarState.month = m;
+  calendarState.year = y;
+  drawCalendarModal();
+}
+
+function drawCalendarModal() {
+  const st = calendarState;
+  if (!st) return;
+  const info = findWeekTask(st.taskId);
+  if (!info) { hideModal(); return; }
+  const first = new Date(st.year, st.month, 1);
+  const offset = (first.getDay() + 6) % 7;
+  const days = new Date(st.year, st.month + 1, 0).getDate();
+  const todayKey = dateKey(new Date());
+  let cells = '';
+  for (let i = 0; i < offset; i++) cells += '<div class="cal-cell empty"></div>';
+  for (let d = 1; d <= days; d++) {
+    const date = new Date(st.year, st.month, d);
+    const key = dateKey(date);
+    const taskCount = tasksOnDate(key).length;
+    const dots = taskCount ? `<i class="cal-dots">${'•'.repeat(Math.min(taskCount, 3))}</i>` : '';
+    cells += `<button type="button" class="cal-cell${key === st.selected ? ' selected' : ''}${key === todayKey ? ' today' : ''}" data-date="${key}"><span>${d}</span>${dots}</button>`;
+  }
+  const html = `<h3>选择日期</h3>
+    <p class="muted">把「${esc(info.task.text)}」放进某一天；也可以滑动切换月份。</p>
+    <div class="cal-head">
+      <button type="button" id="cal-prev" aria-label="上一月">‹</button>
+      <span id="cal-title">${st.year} 年 ${st.month + 1} 月</span>
+      <button type="button" id="cal-next" aria-label="下一月">›</button>
+    </div>
+    <div class="cal-weekdays">${DAY_NAMES.map((n) => `<span>${n.replace('周', '')}</span>`).join('')}</div>
+    <div class="cal-grid" id="cal-grid">${cells}</div>
+    <div class="cal-selected">已选：${esc(st.selected)}</div>
+    <div class="cal-new">
+      <input id="cal-new-input" type="text" placeholder="或新建一条任务放进这一天…" maxlength="80" autocomplete="off" />
+      <button type="button" id="cal-new-add" aria-label="新建任务">＋</button>
+    </div>
+    <div class="modal-actions">
+      <button type="button" data-close>取消</button>
+      <button type="button" class="primary" id="cal-apply">移到这一天</button>
+    </div>`;
+  showModal(html, (modal) => {
+    modal.querySelector('#cal-prev').addEventListener('click', () => changeCalendarMonth(-1));
+    modal.querySelector('#cal-next').addEventListener('click', () => changeCalendarMonth(1));
+    modal.querySelector('#cal-grid').addEventListener('click', (ev) => {
+      const cell = ev.target.closest('.cal-cell[data-date]');
+      if (!cell) return;
+      calendarState.selected = cell.dataset.date;
+      drawCalendarModal();
+    });
+    const grid = modal.querySelector('#cal-grid');
+    grid.addEventListener('pointerdown', (ev) => {
+      calSwipeStart = { x: ev.clientX, y: ev.clientY };
+    });
+    grid.addEventListener('pointerup', (ev) => {
+      if (!calSwipeStart) return;
+      const dx = ev.clientX - calSwipeStart.x;
+      const dy = ev.clientY - calSwipeStart.y;
+      calSwipeStart = null;
+      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) changeCalendarMonth(dx < 0 ? 1 : -1);
+    });
+    modal.querySelector('#cal-apply').addEventListener('click', () => {
+      const date = parseDateKey(calendarState.selected);
+      const targetData = getWeekData(weekKeyOf(date));
+      const targetDay = (date.getDay() + 6) % 7;
+      info.container.splice(info.idx, 1);
+      targetData.days[targetDay].push(info.task);
+      save();
+      hideModal();
+      renderAll();
+      toast(`已放到 ${calendarState.selected}`);
+    });
+    modal.querySelector('#cal-new-add').addEventListener('click', () => {
+      const input = modal.querySelector('#cal-new-input');
+      const text = input.value.trim();
+      if (!text) return;
+      const date = parseDateKey(calendarState.selected);
+      getWeekData(weekKeyOf(date)).days[(date.getDay() + 6) % 7].push(newTask(text));
+      save();
+      hideModal();
+      renderAll();
+      toast('已添加任务');
+    });
+    modal.querySelector('[data-close]').addEventListener('click', hideModal);
+  });
+}
+
+let longPressTimer = null;
+let longPressStart = null;
+let longPressFiredAt = 0;
+
+function initLongPress() {
+  document.addEventListener('pointerdown', (e) => {
+    const taskEl = e.target.closest('.task');
+    if (!taskEl || e.target.closest('button')) return;
+    longPressStart = { x: e.clientX, y: e.clientY, id: taskEl.dataset.id };
+    clearTimeout(longPressTimer);
+    longPressTimer = setTimeout(() => {
+      if (!longPressStart) return;
+      longPressFiredAt = Date.now();
+      const id = longPressStart.id;
+      longPressStart = null;
+      openCalendarForTask(id);
+    }, 520);
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!longPressStart) return;
+    if (Math.hypot(e.clientX - longPressStart.x, e.clientY - longPressStart.y) > 10) {
+      clearTimeout(longPressTimer);
+      longPressStart = null;
+    }
+  });
+  const clear = () => { clearTimeout(longPressTimer); longPressStart = null; };
+  document.addEventListener('pointerup', clear);
+  document.addEventListener('pointercancel', clear);
+}
+
 function openWeekTaskSheet(id) {
   const info = findWeekTask(id);
   if (!info) return;
@@ -733,6 +910,7 @@ function openWeekTaskSheet(id) {
     <div class="sheet-list">
       ${info.type === 'day' ? '<button data-move="tray">移到「待安排」</button>' : ''}
       ${DAY_NAMES.map((n, i) => `<button data-move="${i}" class="${info.type === 'day' && info.day === i ? 'chosen' : ''}">${info.type === 'day' && info.day === i ? '✓ ' : ''}${n}</button>`).join('')}
+      <button data-cal="1">选择日期…</button>
       <button data-edit="1">编辑文字</button>
       <button data-toggle="1">${info.task.done ? '取消完成' : '标记完成'}</button>
       <button class="danger" data-del="1">删除</button>
@@ -744,6 +922,9 @@ function openWeekTaskSheet(id) {
       if (b.dataset.move !== undefined) {
         hideModal();
         moveTask(id, b.dataset.move === 'tray' ? 'tray' : Number(b.dataset.move));
+      } else if (b.dataset.cal) {
+        hideModal();
+        openCalendarForTask(id);
       } else if (b.dataset.edit) {
         hideModal();
         promptModal('编辑任务', info.task.text, '', (v) => {
@@ -826,7 +1007,11 @@ function switchTab(tab) {
   if (tab === 'week') renderWeek();
   if (tab === 'lists') renderLists();
   if (tab === 'diary') renderDiary();
-  if (tab === 'yearbook') renderYearbook();
+  if (tab === 'yearbook') {
+    yearbookOpen = false;
+    yearbookDate = startOfDay(new Date());
+    renderYearbook();
+  }
   if (tab === 'inspiration') renderInspiration();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -1207,17 +1392,21 @@ function bindEvents() {
   $('#year-select').addEventListener('change', (e) => setYearbookYear(Number(e.target.value)));
   $('#year-share').addEventListener('click', shareYearbook);
   $('#year-back').addEventListener('click', () => {
-    currentWeekStart = getMonday(new Date());
-    switchTab('week');
+    if (yearbookOpen) closeYearbook();
+    else { currentWeekStart = getMonday(new Date()); switchTab('week'); }
+  });
+  $('#ybook-cover').addEventListener('click', openYearbook);
+  $('#ybook-cover').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openYearbook(); }
   });
   $('#yearbook-book').addEventListener('click', (e) => {
-    const dayEl = e.target.closest('.yb-day');
-    if (dayEl && dayEl.dataset.date) {
-      yearbookDate = parseDateKey(dayEl.dataset.date);
-      renderYearbook();
+    if (Date.now() - yearbookFlipAt < 600) return;
+    if (e.target.closest('#year-page-right')) {
+      diaryDate = addDays(yearbookDate, 1);
+      switchTab('diary');
       return;
     }
-    if (e.target.closest('#year-page-right')) {
+    if (e.target.closest('#year-page-left')) {
       diaryDate = yearbookDate;
       switchTab('diary');
     }
@@ -1326,8 +1515,18 @@ function bindEvents() {
     const b = e.target.closest('button[data-mood]');
     if (!b) return;
     const key = dateKey(diaryDate);
-    if (!state.diaries[key]) state.diaries[key] = { text: '', mood: '' };
+    if (!state.diaries[key]) state.diaries[key] = { text: '', mood: '', weather: '', images: [] };
     state.diaries[key].mood = state.diaries[key].mood === b.dataset.mood ? '' : b.dataset.mood;
+    save();
+    renderDiary();
+  });
+
+  $('#weather-row').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-weather]');
+    if (!b) return;
+    const key = dateKey(diaryDate);
+    if (!state.diaries[key]) state.diaries[key] = { text: '', mood: '', weather: '', images: [] };
+    state.diaries[key].weather = state.diaries[key].weather === b.dataset.weather ? '' : b.dataset.weather;
     save();
     renderDiary();
   });
@@ -1335,6 +1534,12 @@ function bindEvents() {
   $('#btn-settings').addEventListener('click', openSettings);
 
   document.addEventListener('click', (e) => {
+    if (longPressFiredAt && Date.now() - longPressFiredAt < 700) {
+      e.preventDefault();
+      e.stopPropagation();
+      longPressFiredAt = 0;
+      return;
+    }
     const dayAdd = e.target.closest('.day-add');
     if (dayAdd) {
       addTaskToDay(Number(dayAdd.dataset.day));
@@ -1409,6 +1614,7 @@ async function initStorage() {
 async function init() {
   bindEvents();
   initSwipe();
+  initLongPress();
   try {
     await initStorage();
   } catch (err) {
