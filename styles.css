@@ -568,6 +568,13 @@ input,textarea{font-family:inherit;color:inherit;}
 }
 .setting-item button.primary{background:var(--accent);border-color:var(--accent);color:#fff8ec;}
 .setting-item button.danger{color:#a84a35;border-color:#ead0c7;}
+.setting-item .inline{display:flex;align-items:center;gap:5px;flex:none;}
+.setting-item select{
+  height:32px;border-radius:8px;border:1px solid var(--line);
+  background:#fff;font-size:12px;padding:0 5px;color:var(--ink);
+  font-family:var(--sans);outline:none;
+}
+#storage-info{word-break:break-word;}
 
 /* ===== 手机布局 ===== */
 @media (max-width:760px){

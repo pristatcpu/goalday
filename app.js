@@ -1,6 +1,6 @@
 /* ============================================================
    一页一周 · 纸感手帐
-   纯前端、离线优先、数据保存在 localStorage
+   纯前端、离线优先；数据保存在 IndexedDB（图片 Blob），兼容旧 localStorage 迁移
    ============================================================ */
 const STORAGE_KEY = 'yiyizhou-v1';
 
@@ -117,25 +117,125 @@ function defaultState() {
   };
 }
 
-let state = null;
-try {
-  const raw = localStorage.getItem(STORAGE_KEY);
-  if (raw) state = JSON.parse(raw);
-} catch (e) {
-  state = null;
+/* ---------- IndexedDB 存储层 ---------- */
+const DB_NAME = 'yiyizhou-db';
+const DB_VERSION = 1;
+const STATE_KEY = 'state';
+let db = null;
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta');
+      if (!d.objectStoreNames.contains('images')) d.createObjectStore('images');
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('IndexedDB blocked'));
+  });
 }
-if (!state || typeof state !== 'object' || !state.weeks || !Array.isArray(state.lists)) {
-  state = defaultState();
+
+function idbGet(store, key) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, 'readonly');
+    const req = tx.objectStore(store).get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
 }
-state.diaries = state.diaries || {};
-state.weeks = state.weeks || {};
+
+function idbPut(store, key, value) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, 'readwrite');
+    tx.objectStore(store).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+  });
+}
+
+function idbDelete(store, key) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, 'readwrite');
+    tx.objectStore(store).delete(key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+function idbKeys(store) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, 'readonly');
+    const req = tx.objectStore(store).getAllKeys();
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function idbCount(store) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, 'readonly');
+    const req = tx.objectStore(store).count();
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+let state = defaultState();
+let saveChain = Promise.resolve();
+
+async function dataUrlToBlob(dataUrl) {
+  const res = await fetch(dataUrl);
+  return await res.blob();
+}
+
+async function normalizeState(raw) {
+  const s = raw && typeof raw === 'object' ? raw : defaultState();
+  s.weeks = s.weeks || {};
+  s.lists = Array.isArray(s.lists) ? s.lists : [];
+  s.diaries = s.diaries || {};
+  for (const key of Object.keys(s.diaries)) {
+    const d = s.diaries[key] || {};
+    const arr = Array.isArray(d.images) ? d.images : [];
+    const out = [];
+    for (const img of arr) {
+      if (typeof img === 'string' && img.startsWith('data:')) {
+        const blob = await dataUrlToBlob(img);
+        const id = uid();
+        await idbPut('images', id, { id, blob, createdAt: Date.now() });
+        out.push(id);
+      } else if (typeof img === 'string') {
+        out.push(img);
+      }
+    }
+    d.images = out;
+    s.diaries[key] = d;
+  }
+  s.version = 2;
+  return s;
+}
 
 function save() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch (e) {
-    toast('存储空间不足，建议导出备份');
-  }
+  if (!db) return Promise.resolve();
+  const snapshot = JSON.parse(JSON.stringify(state));
+  saveChain = saveChain.then(() => idbPut('meta', STATE_KEY, snapshot)).catch((err) => {
+    console.error(err);
+    toast('存储失败，请先导出备份');
+  });
+  return saveChain;
+}
+
+async function clearAllStorage() {
+  if (!db) return;
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(['meta', 'images'], 'readwrite');
+    tx.objectStore('meta').clear();
+    tx.objectStore('images').clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
 }
 
 function getWeekData(wk) {
@@ -164,7 +264,10 @@ function compressImage(file, maxSide = 1024, quality = 0.78) {
       const ctx = canvas.getContext('2d');
       ctx.drawImage(img, 0, 0, w, h);
       URL.revokeObjectURL(url);
-      resolve(canvas.toDataURL('image/jpeg', quality));
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error('图片压缩失败'));
+      }, 'image/jpeg', quality);
     };
     img.onerror = (err) => {
       URL.revokeObjectURL(url);
@@ -172,6 +275,39 @@ function compressImage(file, maxSide = 1024, quality = 0.78) {
     };
     img.src = url;
   });
+}
+
+/* ---------- 图片 Blob 渲染 ---------- */
+const imageUrlCache = new Map();
+
+function imageMarkup(id) {
+  if (typeof id === 'string' && id.startsWith('data:')) return `<img src="${id}" alt="">`;
+  return `<img data-img-id="${esc(id)}" alt="">`;
+}
+
+async function hydrateImages(root) {
+  if (!root) return;
+  const imgs = Array.from(root.querySelectorAll('img[data-img-id]'));
+  for (const img of imgs) {
+    const id = img.dataset.imgId;
+    if (!id) continue;
+    let url = imageUrlCache.get(id);
+    if (!url) {
+      const rec = await idbGet('images', id).catch(() => null);
+      if (!rec || !rec.blob) continue;
+      url = URL.createObjectURL(rec.blob);
+      imageUrlCache.set(id, url);
+    }
+    img.src = url;
+  }
+}
+
+function revokeImageUrl(id) {
+  const url = imageUrlCache.get(id);
+  if (url) {
+    URL.revokeObjectURL(url);
+    imageUrlCache.delete(id);
+  }
 }
 
 /* ---------- 查找 ---------- */
@@ -363,7 +499,7 @@ function renderYearbook() {
   const diary = state.diaries[dateKey(day)] || { text: '', mood: '', images: [] };
   const hasContent = (diary.text || '').trim() || (diary.images || []).length;
   const content = hasContent
-    ? `${esc(diary.text || '')}${(diary.images || []).length ? `<div class="year-thumbs">${diary.images.slice(0, 6).map((src) => `<img src="${src}" alt="">`).join('')}</div>` : ''}`
+    ? `${esc(diary.text || '')}${(diary.images || []).length ? `<div class="year-thumbs">${diary.images.slice(0, 6).map(imageMarkup).join('')}</div>` : ''}`
     : `<div class="year-empty">还没有写下这一天<br>点击这里开始记录</div>`;
 
   $('#year-page-left').innerHTML = `<div class="year-page-head">
@@ -380,6 +516,7 @@ function renderYearbook() {
   book.classList.remove('single');
   $('#year-page-left').classList.add('active');
   $('#year-page-right').classList.add('active');
+  hydrateImages($('#year-page-right'));
 }
 
 function flipYearbook(delta) {
@@ -447,10 +584,11 @@ function renderDiary() {
   const ta = $('#diary-text');
   if (ta.value !== (d.text || '')) ta.value = d.text || '';
   const images = d.images || [];
-  $('#diary-images').innerHTML = images.map((src, i) => `<div class="diary-thumb">
-      <img src="${src}" alt="">
+  $('#diary-images').innerHTML = images.map((id, i) => `<div class="diary-thumb">
+      ${imageMarkup(id)}
       <button type="button" data-remove-img="${i}" aria-label="删除图片">×</button>
     </div>`).join('');
+  hydrateImages($('#diary-images'));
   $$('#mood-row button').forEach((b) => b.classList.toggle('active', b.dataset.mood === d.mood));
   const cards = getCompletedOn(key);
   $('#auto-cards').innerHTML = `<div class="auto-cards-title">今日完成 · ${cards.length}</div>` +
@@ -693,60 +831,341 @@ function switchTab(tab) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-/* ---------- 设置 / 数据 ---------- */
-function exportData() {
-  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+/* ---------- 设置 / 数据（ZIP 备份） ---------- */
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(bytes) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+function createZip(files) {
+  const enc = new TextEncoder();
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  const now = new Date();
+  const time = ((now.getHours() & 31) << 11) | ((now.getMinutes() & 63) << 5) | ((Math.floor(now.getSeconds() / 2)) & 31);
+  const date = (((now.getFullYear() - 1980) & 127) << 9) | (((now.getMonth() + 1) & 15) << 5) | (now.getDate() & 31);
+  for (const f of files) {
+    const nameBytes = enc.encode(f.name);
+    const data = f.data instanceof Uint8Array ? f.data : new Uint8Array(f.data);
+    const crc = crc32(data);
+    const local = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, time, true);
+    lv.setUint16(12, date, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    local.set(nameBytes, 30);
+    parts.push(local, data);
+    const cd = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(cd.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, time, true);
+    cv.setUint16(14, date, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    cd.set(nameBytes, 46);
+    central.push(cd);
+    offset += local.length + data.length;
+  }
+  const cdSize = central.reduce((n, c) => n + c.length, 0);
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+  return new Blob([...parts, ...central, end], { type: 'application/zip' });
+}
+
+async function readZip(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const dv = new DataView(buffer);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65535); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('不是有效的 ZIP');
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const map = new Map();
+  for (let i = 0; i < count; i++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('ZIP 目录损坏');
+    const method = dv.getUint16(p + 10, true);
+    const compSize = dv.getUint32(p + 20, true);
+    const nameLen = dv.getUint16(p + 28, true);
+    const extraLen = dv.getUint16(p + 30, true);
+    const commentLen = dv.getUint16(p + 32, true);
+    const localOffset = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(bytes.subarray(p + 46, p + 46 + nameLen)).replace(/\\/g, '/');
+    const lNameLen = dv.getUint16(localOffset + 26, true);
+    const lExtraLen = dv.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+    const comp = bytes.subarray(dataStart, dataStart + compSize);
+    let data;
+    if (method === 0) data = comp;
+    else if (method === 8 && 'DecompressionStream' in window) {
+      const ds = new DecompressionStream('deflate-raw');
+      const res = new Response(new Blob([comp]).stream().pipeThrough(ds));
+      data = new Uint8Array(await res.arrayBuffer());
+    } else {
+      throw new Error('不支持的 ZIP 压缩方式');
+    }
+    map.set(name, data);
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return map;
+}
+
+async function saveOrShare(blob, name, share) {
+  if (share && navigator.share) {
+    try {
+      const file = new File([blob], name, { type: blob.type || 'application/zip' });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: name });
+        return;
+      }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `yiyizhou-backup-${dateKey(new Date())}.json`;
+  a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast('已导出备份');
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  toast('已导出，请在浏览器“下载”里查看');
 }
 
-function importData(file) {
-  const reader = new FileReader();
-  reader.onload = () => {
-    try {
-      const data = JSON.parse(reader.result);
-      if (!data || typeof data !== 'object' || !data.weeks || !Array.isArray(data.lists)) {
-        throw new Error('文件格式不对');
+function filterStateForYear(year) {
+  const data = JSON.parse(JSON.stringify(state));
+  if (year) {
+    data.weeks = Object.fromEntries(Object.entries(data.weeks).filter(([k]) => k.startsWith(`${year}-`)));
+    data.diaries = Object.fromEntries(Object.entries(data.diaries).filter(([k]) => k.startsWith(`${year}-`)));
+  }
+  return data;
+}
+
+async function exportBackupZip(year, share = false) {
+  try {
+    const data = filterStateForYear(year);
+    const files = [];
+    const added = new Set();
+    for (const key of Object.keys(data.diaries)) {
+      const d = data.diaries[key];
+      const out = [];
+      for (const id of d.images || []) {
+        let blob = null;
+        let ext = 'jpg';
+        if (typeof id === 'string' && id.startsWith('data:')) {
+          blob = await dataUrlToBlob(id);
+          ext = blob.type.includes('png') ? 'png' : 'jpg';
+          const name = `images/${uid()}.${ext}`;
+          files.push({ name, data: new Uint8Array(await blob.arrayBuffer()) });
+          out.push(name);
+          continue;
+        }
+        if (typeof id === 'string') {
+          const rec = await idbGet('images', id).catch(() => null);
+          if (rec && rec.blob) {
+            blob = rec.blob;
+            ext = blob.type.includes('png') ? 'png' : 'jpg';
+            const name = `images/${id}.${ext}`;
+            if (!added.has(name)) {
+              added.add(name);
+              files.push({ name, data: new Uint8Array(await blob.arrayBuffer()) });
+            }
+            out.push(name);
+          }
+        }
       }
-      data.diaries = data.diaries || {};
-      state = data;
-      save();
-      hideModal();
-      currentWeekStart = getMonday(new Date());
-      renderAll();
-      toast('导入成功');
-    } catch (err) {
-      alert('导入失败：' + err.message);
+      d.images = out;
     }
-  };
-  reader.readAsText(file);
+    files.unshift({ name: 'data.json', data: new TextEncoder().encode(JSON.stringify(data, null, 2)) });
+    const zip = createZip(files);
+    const name = `yiyizhou-${year || 'all'}-${dateKey(new Date())}.zip`;
+    await saveOrShare(zip, name, share);
+  } catch (err) {
+    console.error(err);
+    alert('导出失败：' + err.message);
+  }
+}
+
+async function cleanupOrphanImages() {
+  try {
+    const referenced = new Set();
+    for (const key of Object.keys(state.diaries || {})) {
+      const d = state.diaries[key];
+      for (const id of d.images || []) if (typeof id === 'string') referenced.add(id);
+    }
+    const keys = await idbKeys('images');
+    for (const id of keys) {
+      if (!referenced.has(id)) {
+        revokeImageUrl(id);
+        await idbDelete('images', id);
+      }
+    }
+  } catch (e) { console.error(e); }
+}
+
+async function importData(file) {
+  try {
+    const buf = await file.arrayBuffer();
+    const head = new Uint8Array(buf.slice(0, 2));
+    let data;
+    let zipMap = null;
+    if (head[0] === 0x50 && head[1] === 0x4B) {
+      zipMap = await readZip(buf);
+      const dataBytes = zipMap.get('data.json');
+      if (!dataBytes) throw new Error('ZIP 里没有 data.json');
+      data = JSON.parse(new TextDecoder().decode(dataBytes));
+    } else {
+      data = JSON.parse(new TextDecoder().decode(buf));
+    }
+    if (!data || typeof data !== 'object' || !data.weeks || !Array.isArray(data.lists)) {
+      throw new Error('文件格式不对');
+    }
+    data.diaries = data.diaries || {};
+    for (const key of Object.keys(data.diaries)) {
+      const d = data.diaries[key] || {};
+      const arr = Array.isArray(d.images) ? d.images : [];
+      const out = [];
+      for (const val of arr) {
+        let blob = null;
+        if (typeof val === 'string' && val.startsWith('data:')) {
+          blob = await dataUrlToBlob(val);
+        } else if (zipMap && typeof val === 'string' && zipMap.has(val)) {
+          const bytes = zipMap.get(val);
+          blob = new Blob([bytes], { type: val.endsWith('.png') ? 'image/png' : 'image/jpeg' });
+        }
+        if (blob) {
+          const id = uid();
+          await idbPut('images', id, { id, blob, createdAt: Date.now() });
+          out.push(id);
+        } else if (typeof val === 'string' && !val.startsWith('data:') && !val.startsWith('images/')) {
+          out.push(val);
+        }
+      }
+      d.images = out;
+      data.diaries[key] = d;
+    }
+    data.version = 2;
+    state = data;
+    await save();
+    await cleanupOrphanImages();
+    hideModal();
+    currentWeekStart = getMonday(new Date());
+    renderAll();
+    toast('导入成功');
+  } catch (err) {
+    alert('导入失败：' + err.message);
+  }
+}
+
+function formatBytes(n) {
+  if (!Number.isFinite(n)) return '—';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+async function updateStorageInfo(el) {
+  try {
+    const count = await idbCount('images');
+    let est = null;
+    if (navigator.storage && navigator.storage.estimate) est = await navigator.storage.estimate();
+    const used = est && Number.isFinite(est.usage) ? formatBytes(est.usage) : '—';
+    const quota = est && Number.isFinite(est.quota) ? formatBytes(est.quota) : '—';
+    el.textContent = `图片 ${count} 张 · 已用约 ${used} / 浏览器配额 ${quota}`;
+  } catch (e) {
+    el.textContent = '无法读取存储用量';
+  }
 }
 
 function openSettings() {
+  const currentYear = new Date().getFullYear();
+  const years = new Set([currentYear]);
+  for (const k of Object.keys(state.diaries)) years.add(Number(k.slice(0, 4)));
+  for (const k of Object.keys(state.weeks)) years.add(Number(k.slice(0, 4)));
+  const yearOptions = Array.from(years).filter((y) => y > 0).sort((a, b) => b - a)
+    .map((y) => `<option value="${y}"${y === currentYear ? ' selected' : ''}>${y} 年</option>`).join('');
   showModal(`<h3>设置与数据</h3>
-    <p class="muted">所有内容只保存在这台设备的浏览器里。换手机或清缓存前，记得先导出备份。</p>
-    <div class="setting-item"><div><b>导出备份</b><small>下载一个 JSON 文件</small></div><button class="primary" id="btn-export">导出</button></div>
-    <div class="setting-item"><div><b>导入备份</b><small>选择之前导出的 JSON</small></div><button id="btn-import">导入</button></div>
-    <input type="file" id="import-file" accept="application/json,.json" style="display:none" />
-    <div class="setting-item"><div><b>安装到主屏幕</b><small>手机浏览器菜单 → 添加到主屏幕</small></div></div>
+    <p class="muted">数据保存在这台设备的 IndexedDB 里（图片以 Blob 保存），不会上传服务器。换手机或清站点数据前，请先导出备份。</p>
+    <div class="setting-item"><div><b>存储用量</b><small id="storage-info">计算中…</small></div><button id="btn-persist" title="申请浏览器不要自动清理">申请持久存储</button></div>
+    <div class="setting-item"><div><b>导出年度备份</b><small>ZIP，含该年图片</small></div><div class="inline"><select id="export-year">${yearOptions}</select><button class="primary" id="btn-export-year">下载</button><button id="btn-share-year">分享</button></div></div>
+    <div class="setting-item"><div><b>导出全部备份</b><small>ZIP，含所有年份图片，文件可能较大</small></div><div class="inline"><button id="btn-export-all">下载</button><button id="btn-share-all">分享</button></div></div>
+    <div class="setting-item"><div><b>导入备份</b><small>支持 .zip 或 .json</small></div><button id="btn-import">导入</button></div>
+    <input type="file" id="import-file" accept=".zip,.json,application/zip,application/json" style="display:none" />
     <div class="setting-item"><div><b>清空所有数据</b><small>无法恢复，请先导出备份</small></div><button class="danger" id="btn-reset">清空</button></div>`, (modal) => {
-    modal.querySelector('#btn-export').addEventListener('click', exportData);
+    updateStorageInfo(modal.querySelector('#storage-info'));
+    modal.querySelector('#btn-persist').addEventListener('click', async () => {
+      try {
+        const ok = navigator.storage && navigator.storage.persist ? await navigator.storage.persist() : false;
+        toast(ok ? '已申请持久存储' : '浏览器未授予持久存储');
+      } catch (e) { toast('浏览器不支持持久存储'); }
+    });
+    const exportYear = () => {
+      const y = Number(modal.querySelector('#export-year').value);
+      return exportBackupZip(y, false);
+    };
+    const shareYear = () => {
+      const y = Number(modal.querySelector('#export-year').value);
+      return exportBackupZip(y, true);
+    };
+    modal.querySelector('#btn-export-year').addEventListener('click', exportYear);
+    modal.querySelector('#btn-share-year').addEventListener('click', shareYear);
+    modal.querySelector('#btn-export-all').addEventListener('click', () => exportBackupZip(null, false));
+    modal.querySelector('#btn-share-all').addEventListener('click', () => exportBackupZip(null, true));
     modal.querySelector('#btn-import').addEventListener('click', () => modal.querySelector('#import-file').click());
     modal.querySelector('#import-file').addEventListener('change', (e) => {
       if (e.target.files && e.target.files[0]) importData(e.target.files[0]);
     });
     modal.querySelector('#btn-reset').addEventListener('click', () => {
       hideModal();
-      confirmModal('清空所有数据？', '周计划、清单、日记都会消失，且无法恢复。', () => {
+      confirmModal('清空所有数据？', '周计划、清单、日记都会消失，且无法恢复。', async () => {
+        for (const url of imageUrlCache.values()) URL.revokeObjectURL(url);
+        imageUrlCache.clear();
+        await clearAllStorage();
         state = defaultState();
-        save();
+        await save();
         currentWeekStart = getMonday(new Date());
         renderAll();
         toast('已清空');
@@ -872,8 +1291,10 @@ function bindEvents() {
     if (!state.diaries[key].images) state.diaries[key].images = [];
     for (const file of files) {
       try {
-        const dataUrl = await compressImage(file);
-        state.diaries[key].images.push(dataUrl);
+        const blob = await compressImage(file);
+        const imgId = uid();
+        await idbPut('images', imgId, { id: imgId, blob, createdAt: Date.now() });
+        state.diaries[key].images.push(imgId);
       } catch (err) {
         console.error(err);
       }
@@ -890,7 +1311,13 @@ function bindEvents() {
     const key = dateKey(diaryDate);
     const d = state.diaries[key];
     if (!d || !Array.isArray(d.images)) return;
-    d.images.splice(Number(btn.dataset.removeImg), 1);
+    const idx = Number(btn.dataset.removeImg);
+    const imgId = d.images[idx];
+    d.images.splice(idx, 1);
+    if (typeof imgId === 'string' && !imgId.startsWith('data:')) {
+      revokeImageUrl(imgId);
+      idbDelete('images', imgId).catch(() => {});
+    }
     save();
     renderDiary();
   });
@@ -958,9 +1385,36 @@ function bindEvents() {
 }
 
 /* ---------- 启动 ---------- */
-function init() {
+async function initStorage() {
+  db = await openDB();
+  let stored = await idbGet('meta', STATE_KEY).catch(() => null);
+  let migrated = false;
+  if (!stored) {
+    let raw = null;
+    try { raw = localStorage.getItem(STORAGE_KEY); } catch (e) {}
+    if (raw) {
+      try {
+        stored = JSON.parse(raw);
+        migrated = true;
+      } catch (e) { stored = null; }
+    }
+  }
+  state = await normalizeState(stored || defaultState());
+  await idbPut('meta', STATE_KEY, JSON.parse(JSON.stringify(state)));
+  if (migrated) {
+    try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+  }
+}
+
+async function init() {
   bindEvents();
   initSwipe();
+  try {
+    await initStorage();
+  } catch (err) {
+    console.error(err);
+    try { state = await normalizeState(defaultState()); } catch (e) { state = defaultState(); }
+  }
   renderAll();
   const hash = (location.hash || '').replace('#', '');
   if (['week', 'lists', 'diary', 'yearbook', 'inspiration'].includes(hash)) switchTab(hash);
