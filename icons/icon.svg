@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#a85e3f"/>
+  <rect x="96" y="96" width="320" height="320" rx="28" fill="#fffaf0"/>
+  <rect x="96" y="96" width="320" height="320" rx="28" fill="none" stroke="#c9a86a" stroke-width="10"/>
+  <line x1="256" y1="110" x2="256" y2="402" stroke="#e7dcc9" stroke-width="8"/>
+  <text x="176" y="300" text-anchor="middle" font-family="STSong,SimSun,serif" font-size="150" fill="#a85e3f">页</text>
+  <line x1="286" y1="200" x2="378" y2="200" stroke="#c9a86a" stroke-width="12" stroke-linecap="round"/>
+  <line x1="286" y1="250" x2="378" y2="250" stroke="#e7dcc9" stroke-width="12" stroke-linecap="round"/>
+  <line x1="286" y1="300" x2="346" y2="300" stroke="#e7dcc9" stroke-width="12" stroke-linecap="round"/>
+</svg>
