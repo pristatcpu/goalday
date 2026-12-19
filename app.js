@@ -555,7 +555,7 @@ function flipYearbook(delta) {
   void book.offsetWidth;
   book.classList.add('flipping');
   setTimeout(() => {
-    yearbookDate = addDays(yearbookDate, delta);
+    yearbookDate = addDays(yearbookDate, delta * 2);
     renderYearbook();
   }, 180);
   setTimeout(() => book.classList.remove('flipping'), 700);
