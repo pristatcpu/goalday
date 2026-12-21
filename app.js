@@ -348,6 +348,7 @@ function taskHTML(t) {
   return `<div class="task ${t.done ? 'done' : ''}" data-id="${t.id}">
     <button class="task-check ${t.done ? 'on' : ''}" data-act="toggle" aria-label="完成"></button>
     <span class="task-text">${esc(t.text)}</span>
+    <button class="task-menu" data-act="menu" aria-label="更多">⋯</button>
     <button class="task-del" data-act="del" aria-label="删除">×</button>
   </div>`;
 }
@@ -470,10 +471,17 @@ function renderLists() {
   }).join('');
 }
 
-/* ---------- 渲染：年度日记本（封面 + 每日双页） ---------- */
+/* ---------- 渲染：年度日记本（封面 + 本周计划 + 每日双页） ---------- */
 let yearbookOpen = false;
+let yearbookMode = 'week'; // 'week' 本周计划首页 | 'day' 每日双页
 
-function dayPageHTML(day) {
+function weekOfMonth(date) {
+  const first = new Date(date.getFullYear(), date.getMonth(), 1);
+  const offset = (first.getDay() + 6) % 7;
+  return Math.ceil((date.getDate() + offset) / 7);
+}
+
+function dayPageHTML(day, includePlan = true) {
   const key = dateKey(day);
   const weekStart = getMonday(day);
   const data = getWeekData(weekKeyOf(weekStart));
@@ -481,7 +489,7 @@ function dayPageHTML(day) {
   const tasks = data.days[idx] || [];
   const done = tasks.filter((t) => t.done);
   const diary = state.diaries[key] || { text: '', mood: '', weather: '', images: [] };
-  const plan = tasks.length
+  const plan = includePlan && tasks.length
     ? `<div class="yb-plan"><div class="yb-section-label">计划</div><div class="yb-plan-list">${tasks.map((t) => `<div class="yb-task${t.done ? ' done' : ''}"><span class="yb-dot"></span><span>${esc(t.text)}</span></div>`).join('')}</div></div>`
     : '';
   const doneCard = done.length
@@ -498,6 +506,26 @@ function dayPageHTML(day) {
       <span class="yb-day-sub">${day.getMonth() + 1} 月 ${day.getDate()} 日${marks ? ' · ' + esc(marks) : ''}</span>
     </div>
     <div class="yb-day-body">${plan}${doneCard}${diaryHTML}</div>`;
+}
+
+function weekPageHTML(day) {
+  const weekStart = getMonday(day);
+  const data = getWeekData(weekKeyOf(weekStart));
+  const rows = DAY_NAMES.map((name, i) => {
+    const d = addDays(weekStart, i);
+    const tasks = data.days[i] || [];
+    const isSel = dateKey(d) === dateKey(day);
+    const isToday = dateKey(d) === dateKey(new Date());
+    return `<div class="yb-day yb-week-day${isSel ? ' selected' : ''}${isToday ? ' today' : ''}" data-date="${dateKey(d)}">
+      <div class="yb-day-meta"><span class="yb-day-num">${d.getDate()}</span><span class="yb-day-name">${name}</span></div>
+      <div class="yb-day-tasks">${tasks.map((t) => `<div class="yb-task${t.done ? ' done' : ''}"><span class="yb-dot"></span><span>${esc(t.text)}</span></div>`).join('')}</div>
+    </div>`;
+  }).join('');
+  return `<div class="year-page-head">
+      <span class="year-month-title">${day.getMonth() + 1} 月 | 本月第${weekOfMonth(day)}周</span>
+      <span class="year-page-count">第${isoWeek(weekStart)}周 · ${weekStart.getFullYear()}</span>
+    </div>
+    <div class="yb-days">${rows}</div>`;
 }
 
 function renderYearbook() {
@@ -517,8 +545,13 @@ function renderYearbook() {
   stage.classList.toggle('is-open', yearbookOpen);
   $('#view-yearbook').classList.toggle('cover-mode', !yearbookOpen);
   $('#ybook-open-wrap').classList.toggle('hidden', !yearbookOpen);
-  $('#year-page-left').innerHTML = dayPageHTML(day);
-  $('#year-page-right').innerHTML = dayPageHTML(addDays(day, 1));
+  if (yearbookOpen && yearbookMode === 'week') {
+    $('#year-page-left').innerHTML = weekPageHTML(day);
+    $('#year-page-right').innerHTML = dayPageHTML(day, false);
+  } else {
+    $('#year-page-left').innerHTML = dayPageHTML(day, true);
+    $('#year-page-right').innerHTML = dayPageHTML(addDays(day, 1), true);
+  }
   const book = $('#yearbook-book');
   book.classList.remove('single');
   $('#year-page-left').classList.add('active');
@@ -526,7 +559,13 @@ function renderYearbook() {
   hydrateImages($('#year-page-left'));
   hydrateImages($('#year-page-right'));
   const foot = $('#year-foot');
-  if (foot) foot.textContent = yearbookOpen ? '左右滑动书本翻日 · 点左/右页写日记' : '点击封面翻开 · 底部可切换年份';
+  if (foot) {
+    foot.textContent = !yearbookOpen
+      ? '点击封面翻开 · 底部可切换年份'
+      : (yearbookMode === 'week'
+        ? '左滑上一周 · 右滑进入每日完成和日记 · 点日期切换'
+        : '左右滑动书本翻页（两天一组） · 点左/右页写日记');
+  }
 }
 
 function openYearbook() {
@@ -538,11 +577,13 @@ function openYearbook() {
     yearbookDate = new Date(yearbookDate.getFullYear(), today.getMonth(), Math.min(today.getDate(), maxDay));
   }
   yearbookOpen = true;
+  yearbookMode = 'week';
   renderYearbook();
 }
 
 function closeYearbook() {
   yearbookOpen = false;
+  yearbookMode = 'week';
   renderYearbook();
 }
 
@@ -555,7 +596,12 @@ function flipYearbook(delta) {
   void book.offsetWidth;
   book.classList.add('flipping');
   setTimeout(() => {
-    yearbookDate = addDays(yearbookDate, delta * 2);
+    if (yearbookMode === 'week') {
+      if (delta > 0) yearbookMode = 'day';
+      else yearbookDate = addDays(yearbookDate, -7);
+    } else {
+      yearbookDate = addDays(yearbookDate, delta * 2);
+    }
     renderYearbook();
   }, 180);
   setTimeout(() => book.classList.remove('flipping'), 700);
@@ -872,6 +918,38 @@ function drawCalendarModal() {
   });
 }
 
+function drawReorderModal(taskId) {
+  const info = findWeekTask(taskId);
+  if (!info) { hideModal(); return; }
+  const container = info.container;
+  const items = container.map((t, i) => `<div class="reorder-item${t.id === taskId ? ' current' : ''}">
+      <span class="reorder-index">${i + 1}</span>
+      <span class="reorder-text">${esc(t.text)}</span>
+      <button type="button" data-move-up="${t.id}" aria-label="上移" ${i === 0 ? 'disabled' : ''}>↑</button>
+      <button type="button" data-move-down="${t.id}" aria-label="下移" ${i === container.length - 1 ? 'disabled' : ''}>↓</button>
+    </div>`).join('');
+  showModal(`<h3>调整顺序</h3>
+    <p class="muted">长按任务进入这里，用 ↑ ↓ 调整同一天内的先后顺序。</p>
+    <div class="reorder-list">${items}</div>
+    <div class="modal-actions"><button type="button" class="primary" data-close>完成</button></div>`, (modal) => {
+    modal.addEventListener('click', (ev) => {
+      const b = ev.target.closest('button[data-move-up],button[data-move-down]');
+      if (!b) return;
+      const up = b.dataset.moveUp !== undefined;
+      const id = up ? b.dataset.moveUp : b.dataset.moveDown;
+      const f = findWeekTask(id);
+      if (!f) return;
+      const swap = up ? f.idx - 1 : f.idx + 1;
+      if (swap < 0 || swap >= f.container.length) return;
+      [f.container[f.idx], f.container[swap]] = [f.container[swap], f.container[f.idx]];
+      save();
+      renderAll();
+      drawReorderModal(taskId);
+    });
+    modal.querySelector('[data-close]').addEventListener('click', hideModal);
+  });
+}
+
 let longPressTimer = null;
 let longPressStart = null;
 let longPressFiredAt = 0;
@@ -887,7 +965,7 @@ function initLongPress() {
       longPressFiredAt = Date.now();
       const id = longPressStart.id;
       longPressStart = null;
-      openCalendarForTask(id);
+      drawReorderModal(id);
     }, 520);
   });
   document.addEventListener('pointermove', (e) => {
@@ -1009,6 +1087,7 @@ function switchTab(tab) {
   if (tab === 'diary') renderDiary();
   if (tab === 'yearbook') {
     yearbookOpen = false;
+    yearbookMode = 'week';
     yearbookDate = startOfDay(new Date());
     renderYearbook();
   }
@@ -1401,6 +1480,19 @@ function bindEvents() {
   });
   $('#yearbook-book').addEventListener('click', (e) => {
     if (Date.now() - yearbookFlipAt < 600) return;
+    if (yearbookMode === 'week') {
+      const dayEl = e.target.closest('.yb-week-day');
+      if (dayEl && dayEl.dataset.date) {
+        yearbookDate = parseDateKey(dayEl.dataset.date);
+        renderYearbook();
+        return;
+      }
+      if (e.target.closest('#year-page-right')) {
+        diaryDate = yearbookDate;
+        switchTab('diary');
+      }
+      return;
+    }
     if (e.target.closest('#year-page-right')) {
       diaryDate = addDays(yearbookDate, 1);
       switchTab('diary');
@@ -1566,13 +1658,14 @@ function bindEvents() {
       const isList = taskEl.dataset.kind === 'list';
       if (act === 'toggle') toggleTask(id, isList);
       else if (act === 'del') deleteTask(id, isList);
+      else if (act === 'menu') openWeekTaskSheet(id);
       return;
     }
 
     const taskEl = e.target.closest('.task, .list-item');
     if (taskEl) {
       if (taskEl.dataset.kind === 'list') openListTaskSheet(taskEl.dataset.id);
-      else openWeekTaskSheet(taskEl.dataset.id);
+      else toggleTask(taskEl.dataset.id, false);
     }
   });
 

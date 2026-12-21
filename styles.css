@@ -853,3 +853,26 @@ input,textarea{font-family:inherit;color:inherit;}
   .mood-row,.weather-row{flex:none;width:100%;}
   .diary-icons{gap:7px;}
 }
+
+/* ===== 周计划：点按完成 / 长按排序 / 菜单 ===== */
+.task-menu{
+  flex:none;border:none;background:none;color:var(--muted);
+  font-size:14px;line-height:1;padding:0 2px;cursor:pointer;
+  opacity:.6;transition:opacity .15s ease;
+}
+.task:hover .task-menu{opacity:1;}
+@media (hover:none){.task-menu{opacity:.75;}}
+.reorder-list{display:flex;flex-direction:column;gap:6px;margin:8px 0;}
+.reorder-item{
+  display:flex;align-items:center;gap:8px;padding:8px 9px;
+  border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.6);
+}
+.reorder-item.current{border-color:var(--accent);background:rgba(168,94,63,.06);}
+.reorder-index{font-family:var(--sans);font-size:10px;color:var(--muted);width:16px;flex:none;}
+.reorder-text{flex:1;min-width:0;font-size:12px;line-height:1.4;word-break:break-word;}
+.reorder-item button{
+  width:28px;height:28px;flex:none;border-radius:7px;padding:0;
+  border:1px solid var(--line);background:#fff;color:var(--accent);
+  font-size:15px;line-height:1;cursor:pointer;
+}
+.reorder-item button:disabled{opacity:.25;cursor:default;}

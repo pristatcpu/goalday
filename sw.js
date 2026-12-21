@@ -1,5 +1,5 @@
 /* 一页一周 Service Worker：离线缓存 */
-const CACHE = 'yiyizhou-v8';
+const CACHE = 'yiyizhou-v9';
 const ASSETS = [
   './',
   './index.html',
