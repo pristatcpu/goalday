@@ -934,3 +934,12 @@ input,textarea{font-family:inherit;color:inherit;}
   .yb-low-item{font-size:9.5px;padding:4px 5px;}
   .yb-fixed-head{font-size:9.5px;}
 }
+
+/* ===== 长按拖动排序 ===== */
+.drag-ghost{
+  position:fixed;z-index:200;pointer-events:none;
+  background:#fffdf8;border:1px solid var(--line);
+  border-radius:8px;box-shadow:0 12px 28px rgba(80,64,40,.25);
+  opacity:.94;
+}
+.drag-origin{visibility:hidden;}

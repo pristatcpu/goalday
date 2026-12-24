@@ -441,9 +441,11 @@ function renderWeek() {
     </div>`;
   }).join('');
   const tray = $('#tray-list');
-  tray.innerHTML = data.tray.length
-    ? data.tray.map(taskHTML).join('')
-    : `<div class="tray-empty">这里还空着<br>写下本周还没定时间的小事</div>`;
+  if (tray) {
+    tray.innerHTML = data.tray.length
+      ? data.tray.map(taskHTML).join('')
+      : `<div class="tray-empty">这里还空着<br>写下本周还没定时间的小事</div>`;
+  }
   applyMobilePage();
 }
 
@@ -612,7 +614,9 @@ function monthSummaryData(day) {
     ensureFixedForDate(date);
     const data = getWeekData(weekKeyOf(date));
     const tasks = data.days[(date.getDay() + 6) % 7] || [];
-    for (const t of tasks) allTasks.push(t);
+    for (const t of tasks) {
+      if (!t.fixed) allTasks.push(t);
+    }
     for (const def of activeFixedDefs(key)) {
       if (!fixedSeries.has(def.seriesId)) {
         fixedSeries.set(def.seriesId, { text: def.text, done: 0, total: 0 });
@@ -653,23 +657,19 @@ function monthPageHTML(day) {
       </div>`;
     }).join('')
     : `<div class="year-empty small">还没有固定任务<br>在「待安排 → 固定任务」添加</div>`;
-  const left = `<div class="year-page-head">
+  return `<div class="year-page-head">
       <span class="year-month-title">${s.month + 1} 月 · 月记</span>
       <span class="year-page-count">${s.year}</span>
     </div>
     <div class="yb-month-total">
       <div class="yb-month-num">${s.done} / ${s.total}</div>
-      <div class="yb-month-label">本月所有计划完成</div>
+      <div class="yb-month-label">本月计划完成（不含固定任务）</div>
     </div>
     <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-    <div class="yb-section-label" style="margin-top:10px">完成最少的前三个</div>
-    <div class="yb-low-list">${lowestHTML}</div>`;
-  const right = `<div class="year-page-head">
-      <span class="year-month-title">固定任务完成进度</span>
-      <span class="year-page-count">${s.fixed.length} 项</span>
-    </div>
+    <div class="yb-section-label" style="margin-top:10px">完成最少的前三个（不含固定任务）</div>
+    <div class="yb-low-list">${lowestHTML}</div>
+    <div class="yb-section-label" style="margin-top:10px">固定任务完成进度</div>
     <div class="yb-fixed-list">${fixedHTML}</div>`;
-  return { left, right };
 }
 
 function renderYearbook() {
@@ -693,9 +693,8 @@ function renderYearbook() {
     $('#year-page-left').innerHTML = `<div class="year-empty">点击封面翻开</div>`;
     $('#year-page-right').innerHTML = '';
   } else if (yearbookMode === 'month') {
-    const m = monthPageHTML(day);
-    $('#year-page-left').innerHTML = m.left;
-    $('#year-page-right').innerHTML = m.right;
+    $('#year-page-left').innerHTML = monthPageHTML(day);
+    $('#year-page-right').innerHTML = '';
   } else if (yearbookMode === 'week') {
     $('#year-page-left').innerHTML = weekPageHTML(day, 'left');
     $('#year-page-right').innerHTML = weekPageHTML(day, 'right');
@@ -786,6 +785,16 @@ function flipYearbook(delta) {
 function setYearbookYear(year) {
   const maxDay = new Date(year, yearbookDate.getMonth() + 1, 0).getDate();
   yearbookDate = new Date(year, yearbookDate.getMonth(), Math.min(yearbookDate.getDate(), maxDay));
+  yearbookMode = 'month';
+  renderYearbook();
+}
+
+function changeYearbookMonth(delta) {
+  if (!yearbookOpen) return;
+  const d = yearbookDate;
+  const first = new Date(d.getFullYear(), d.getMonth() + delta, 1);
+  const maxDay = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  yearbookDate = new Date(first.getFullYear(), first.getMonth(), Math.min(d.getDate(), maxDay));
   yearbookMode = 'month';
   renderYearbook();
 }
@@ -1161,37 +1170,171 @@ let longPressTimer = null;
 let longPressStart = null;
 let longPressFiredAt = 0;
 
+let dragSort = null;
+
+function dragKindFor(el) {
+  if (!el) return null;
+  if (el.closest('.longterm-list')) return 'long';
+  if (el.closest('.day-tasks')) return 'day';
+  return null;
+}
+
+function startDragCandidate(el, x, y, source) {
+  const kind = dragKindFor(el);
+  if (!kind) return;
+  const container = kind === 'long' ? el.closest('.longterm-list') : el.closest('.day-tasks');
+  clearTimeout(dragSort && dragSort.timer);
+  dragSort = {
+    el, container, kind, source,
+    startX: x, startY: y, lastX: x, lastY: y,
+    active: false, moved: false, ghost: null, timer: null, offsetX: 0, offsetY: 0
+  };
+  dragSort.timer = setTimeout(() => activateDragSort(), 520);
+}
+
+function activateDragSort() {
+  if (!dragSort || dragSort.active) return;
+  const { el, lastX, lastY } = dragSort;
+  const rect = el.getBoundingClientRect();
+  dragSort.active = true;
+  dragSort.offsetX = lastX - rect.left;
+  dragSort.offsetY = lastY - rect.top;
+  const ghost = el.cloneNode(true);
+  ghost.classList.add('drag-ghost');
+  ghost.style.width = rect.width + 'px';
+  ghost.style.height = rect.height + 'px';
+  ghost.style.left = rect.left + 'px';
+  ghost.style.top = rect.top + 'px';
+  document.body.appendChild(ghost);
+  dragSort.ghost = ghost;
+  el.style.visibility = 'hidden';
+  el.classList.add('drag-origin');
+  if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) {} }
+}
+
+function moveDragSort(x, y) {
+  if (!dragSort || !dragSort.active) return;
+  dragSort.lastX = x;
+  dragSort.lastY = y;
+  const ghost = dragSort.ghost;
+  if (ghost) {
+    ghost.style.left = (x - dragSort.offsetX) + 'px';
+    ghost.style.top = (y - dragSort.offsetY) + 'px';
+  }
+  const selector = dragSort.kind === 'long' ? '.long-item' : '.task';
+  const under = document.elementFromPoint(x, y);
+  const target = under && under.closest(selector);
+  if (!target || target === dragSort.el || target.closest('.longterm-list, .day-tasks') !== dragSort.container) return;
+  const rect = target.getBoundingClientRect();
+  const before = y < rect.top + rect.height / 2;
+  if (before) dragSort.container.insertBefore(dragSort.el, target);
+  else dragSort.container.insertBefore(dragSort.el, target.nextSibling);
+  dragSort.moved = true;
+}
+
+function saveDragOrder(container) {
+  if (!container) return false;
+  if (container.classList.contains('longterm-list')) {
+    const ids = Array.from(container.querySelectorAll('.long-item')).map((e) => e.dataset.id);
+    const map = new Map(state.longTerm.map((x) => [x.id, x]));
+    state.longTerm = ids.map((id) => map.get(id)).filter(Boolean);
+    return true;
+  }
+  const dayRow = container.closest('.day-row');
+  const drop = dayRow && dayRow.dataset.drop;
+  if (!drop) return false;
+  const idx = Number(drop.split('-')[1]);
+  const data = getWeekData(weekKeyOf(currentWeekStart));
+  const ids = Array.from(container.querySelectorAll('.task')).map((e) => e.dataset.id);
+  const map = new Map(data.days[idx].map((t) => [t.id, t]));
+  data.days[idx] = ids.map((id) => map.get(id)).filter(Boolean);
+  return true;
+}
+
+function finishDragSort(commit) {
+  if (!dragSort) return;
+  clearTimeout(dragSort.timer);
+  const { el, ghost, active, container, moved } = dragSort;
+  if (ghost) ghost.remove();
+  if (el) {
+    el.style.visibility = '';
+    el.classList.remove('drag-origin');
+  }
+  if (active) {
+    longPressFiredAt = Date.now();
+    if (commit && moved) {
+      const changed = saveDragOrder(container);
+      if (changed) {
+        save();
+        renderAll();
+        toast('已调整顺序');
+      }
+    } else if (!commit) {
+      renderAll();
+    }
+  }
+  dragSort = null;
+}
+
 function initLongPress() {
+  // 触摸：长按 0.52 秒后进入拖动排序，移动时阻止页面滚动
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    const el = e.target.closest('.task, .long-item');
+    if (!el || e.target.closest('button')) return;
+    const t = e.touches[0];
+    startDragCandidate(el, t.clientX, t.clientY, 'touch');
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!dragSort || dragSort.source !== 'touch') return;
+    const t = e.touches[0];
+    if (!dragSort.active) {
+      if (Math.hypot(t.clientX - dragSort.startX, t.clientY - dragSort.startY) > 10) {
+        clearTimeout(dragSort.timer);
+        dragSort = null;
+      }
+      return;
+    }
+    e.preventDefault();
+    moveDragSort(t.clientX, t.clientY);
+  }, { passive: false });
+  document.addEventListener('touchend', (e) => {
+    if (!dragSort || dragSort.source !== 'touch') return;
+    if (dragSort.active) {
+      e.preventDefault();
+      finishDragSort(true);
+    } else {
+      clearTimeout(dragSort.timer);
+      dragSort = null;
+    }
+  }, { passive: false });
+  document.addEventListener('touchcancel', () => {
+    if (dragSort && dragSort.source === 'touch') finishDragSort(false);
+  });
+
+  // 鼠标：桌面端也支持长按拖动
   document.addEventListener('pointerdown', (e) => {
-    const taskEl = e.target.closest('.task');
-    const longEl = taskEl ? null : e.target.closest('.long-item');
-    if ((!taskEl && !longEl) || e.target.closest('button')) return;
-    longPressStart = {
-      x: e.clientX,
-      y: e.clientY,
-      id: taskEl ? taskEl.dataset.id : longEl.dataset.id,
-      kind: taskEl ? 'task' : 'long'
-    };
-    clearTimeout(longPressTimer);
-    longPressTimer = setTimeout(() => {
-      if (!longPressStart) return;
-      longPressFiredAt = Date.now();
-      const { id, kind } = longPressStart;
-      longPressStart = null;
-      if (kind === 'long') drawLongtermReorderModal(id);
-      else drawReorderModal(id);
-    }, 520);
+    if (e.pointerType !== 'mouse') return;
+    const el = e.target.closest('.task, .long-item');
+    if (!el || e.target.closest('button')) return;
+    startDragCandidate(el, e.clientX, e.clientY, 'mouse');
   });
   document.addEventListener('pointermove', (e) => {
-    if (!longPressStart) return;
-    if (Math.hypot(e.clientX - longPressStart.x, e.clientY - longPressStart.y) > 10) {
-      clearTimeout(longPressTimer);
-      longPressStart = null;
+    if (!dragSort || dragSort.source !== 'mouse') return;
+    if (!dragSort.active) {
+      if (Math.hypot(e.clientX - dragSort.startX, e.clientY - dragSort.startY) > 10) {
+        clearTimeout(dragSort.timer);
+        dragSort = null;
+      }
+      return;
     }
+    moveDragSort(e.clientX, e.clientY);
   });
-  const clear = () => { clearTimeout(longPressTimer); longPressStart = null; };
-  document.addEventListener('pointerup', clear);
-  document.addEventListener('pointercancel', clear);
+  document.addEventListener('pointerup', (e) => {
+    if (!dragSort || dragSort.source !== 'mouse') return;
+    if (dragSort.active) finishDragSort(true);
+    else { clearTimeout(dragSort.timer); dragSort = null; }
+  });
 }
 
 function openWeekTaskSheet(id) {
@@ -1791,8 +1934,8 @@ function bindEvents() {
     renderDiary();
   });
 
-  $('#year-prev').addEventListener('click', () => flipYearbook(-1));
-  $('#year-next').addEventListener('click', () => flipYearbook(1));
+  $('#year-prev').addEventListener('click', () => changeYearbookMonth(-1));
+  $('#year-next').addEventListener('click', () => changeYearbookMonth(1));
   $('#year-select').addEventListener('change', (e) => setYearbookYear(Number(e.target.value)));
   $('#year-share').addEventListener('click', shareYearbook);
   $('#year-back').addEventListener('click', () => {
@@ -1843,17 +1986,20 @@ function bindEvents() {
     setTimeout(() => book.classList.remove('flipping'), 700);
   });
 
-  $('#tray-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const input = $('#tray-input');
-    const text = input.value.trim();
-    if (!text) return;
-    getWeekData(weekKeyOf(currentWeekStart)).tray.push(newTask(text));
-    input.value = '';
-    save();
-    renderWeek();
-    input.focus();
-  });
+  const trayForm = $('#tray-form');
+  if (trayForm) {
+    trayForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = $('#tray-input');
+      const text = input.value.trim();
+      if (!text) return;
+      getWeekData(weekKeyOf(currentWeekStart)).tray.push(newTask(text));
+      input.value = '';
+      save();
+      renderWeek();
+      input.focus();
+    });
+  }
 
   $('#longterm-form').addEventListener('submit', (e) => {
     e.preventDefault();
