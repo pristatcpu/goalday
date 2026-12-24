@@ -63,6 +63,29 @@
                 <input id="tray-input" type="text" placeholder="写下一件想做的事…" autocomplete="off" maxlength="80" />
                 <button type="submit" aria-label="添加">＋</button>
               </form>
+              <div class="extra-section">
+                <div class="extra-head">
+                  <span class="page-title">LONG TERM</span>
+                  <span class="page-sub">长期计划</span>
+                </div>
+                <div id="longterm-list" class="longterm-list"></div>
+                <form id="longterm-form" class="add-row">
+                  <input id="longterm-input" type="text" placeholder="写一条未来计划…" autocomplete="off" maxlength="80" />
+                  <button type="submit" aria-label="添加长期计划">＋</button>
+                </form>
+              </div>
+              <div class="extra-section">
+                <div class="extra-head">
+                  <span class="page-title">DAILY FIXED</span>
+                  <span class="page-sub">固定任务</span>
+                </div>
+                <p class="tray-hint">从今天开始自动出现在每天计划里；修改只影响今天及以后。</p>
+                <div id="fixed-list" class="fixed-list"></div>
+                <form id="fixed-form" class="add-row">
+                  <input id="fixed-input" type="text" placeholder="每天固定做的事…" autocomplete="off" maxlength="80" />
+                  <button type="submit" aria-label="添加固定任务">＋</button>
+                </form>
+              </div>
             </div>
             <div class="page-flip" aria-hidden="true"></div>
           </div>

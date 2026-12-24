@@ -113,7 +113,9 @@ function defaultState() {
         items: BUCKET_ITEMS.map(newTask)
       }
     ],
-    diaries: {}
+    diaries: {},
+    longTerm: [],
+    fixed: []
   };
 }
 
@@ -196,6 +198,8 @@ async function normalizeState(raw) {
   s.weeks = s.weeks || {};
   s.lists = Array.isArray(s.lists) ? s.lists : [];
   s.diaries = s.diaries || {};
+  s.longTerm = Array.isArray(s.longTerm) ? s.longTerm : [];
+  s.fixed = Array.isArray(s.fixed) ? s.fixed : [];
   for (const key of Object.keys(s.diaries)) {
     const d = s.diaries[key] || {};
     const arr = Array.isArray(d.images) ? d.images : [];
@@ -247,6 +251,60 @@ function getWeekData(wk) {
 
 function weekKeyOf(d) {
   return dateKey(getMonday(d));
+}
+
+/* ---------- 固定任务（按版本保存：修改只影响今天及以后） ---------- */
+function activeFixedDefs(key) {
+  return (state.fixed || []).filter((def) => def.startDate <= key && (!def.endDate || key <= def.endDate));
+}
+
+function ensureFixedForDate(date) {
+  const key = dateKey(date);
+  const data = getWeekData(weekKeyOf(date));
+  const idx = (date.getDay() + 6) % 7;
+  const tasks = data.days[idx];
+  const active = activeFixedDefs(key);
+  const activeIds = new Set(active.map((d) => d.id));
+  let changed = false;
+  for (let i = tasks.length - 1; i >= 0; i--) {
+    if (tasks[i].fixed && !activeIds.has(tasks[i].fixedId)) {
+      tasks.splice(i, 1);
+      changed = true;
+    }
+  }
+  for (const def of active) {
+    if (!tasks.some((t) => t.fixed && t.fixedId === def.id)) {
+      tasks.push({
+        id: 'fx-' + key + '-' + def.id,
+        text: def.text,
+        done: false,
+        doneAt: null,
+        createdAt: Date.now(),
+        fixed: true,
+        fixedId: def.id,
+        fixedSeriesId: def.seriesId
+      });
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function ensureFixedForWeek(weekStart) {
+  let changed = false;
+  for (let i = 0; i < 7; i++) {
+    if (ensureFixedForDate(addDays(weekStart, i))) changed = true;
+  }
+  return changed;
+}
+
+function closeFixedSeries(seriesId, todayK) {
+  const yesterday = dateKey(addDays(parseDateKey(todayK), -1));
+  for (const def of state.fixed || []) {
+    if (def.seriesId === seriesId && (!def.endDate || def.endDate >= todayK)) {
+      def.endDate = yesterday;
+    }
+  }
 }
 
 function compressImage(file, maxSide = 1024, quality = 0.78) {
@@ -348,6 +406,7 @@ function taskHTML(t) {
   return `<div class="task ${t.done ? 'done' : ''}" data-id="${t.id}">
     <button class="task-check ${t.done ? 'on' : ''}" data-act="toggle" aria-label="完成"></button>
     <span class="task-text">${esc(t.text)}</span>
+    ${t.fixed ? '<span class="fixed-badge">固定</span>' : ''}
     <button class="task-menu" data-act="menu" aria-label="更多">⋯</button>
     <button class="task-del" data-act="del" aria-label="删除">×</button>
   </div>`;
@@ -366,6 +425,7 @@ function renderWeek() {
   const end = addDays(start, 6);
   $('#week-range').textContent = weekRangeLabel(start);
   $('#week-sub').textContent = `${start.getFullYear()} 年 · 第 ${isoWeek(start)} 周`;
+  if (ensureFixedForWeek(start)) save();
   const data = getWeekData(weekKeyOf(start));
   const dayList = $('#day-list');
   dayList.innerHTML = DAY_NAMES.map((name, i) => {
@@ -473,7 +533,7 @@ function renderLists() {
 
 /* ---------- 渲染：年度日记本（封面 + 本周计划 + 每日双页） ---------- */
 let yearbookOpen = false;
-let yearbookMode = 'week'; // 'week' 本周计划首页 | 'day' 每日双页
+let yearbookMode = 'month'; // 'month' 月记 | 'week' 周记 | 'day' 每天天记
 
 function weekOfMonth(date) {
   const first = new Date(date.getFullYear(), date.getMonth(), 1);
@@ -483,6 +543,7 @@ function weekOfMonth(date) {
 
 function dayPageHTML(day, includePlan = true) {
   const key = dateKey(day);
+  ensureFixedForDate(day);
   const weekStart = getMonday(day);
   const data = getWeekData(weekKeyOf(weekStart));
   const idx = (day.getDay() + 6) % 7;
@@ -508,24 +569,107 @@ function dayPageHTML(day, includePlan = true) {
     <div class="yb-day-body">${plan}${doneCard}${diaryHTML}</div>`;
 }
 
-function weekPageHTML(day) {
+function weekPageHTML(day, part = 'left') {
   const weekStart = getMonday(day);
+  ensureFixedForWeek(weekStart);
   const data = getWeekData(weekKeyOf(weekStart));
-  const rows = DAY_NAMES.map((name, i) => {
+  const range = part === 'left' ? [0, 1, 2, 3] : [4, 5, 6];
+  const rows = range.map((i) => {
     const d = addDays(weekStart, i);
     const tasks = data.days[i] || [];
     const isSel = dateKey(d) === dateKey(day);
     const isToday = dateKey(d) === dateKey(new Date());
     return `<div class="yb-day yb-week-day${isSel ? ' selected' : ''}${isToday ? ' today' : ''}" data-date="${dateKey(d)}">
-      <div class="yb-day-meta"><span class="yb-day-num">${d.getDate()}</span><span class="yb-day-name">${name}</span></div>
+      <div class="yb-day-meta"><span class="yb-day-num">${d.getDate()}</span><span class="yb-day-name">${DAY_NAMES[i]}</span></div>
       <div class="yb-day-tasks">${tasks.map((t) => `<div class="yb-task${t.done ? ' done' : ''}"><span class="yb-dot"></span><span>${esc(t.text)}</span></div>`).join('')}</div>
     </div>`;
   }).join('');
+  const total = data.days.reduce((n, arr) => n + arr.length, 0);
+  const done = data.days.reduce((n, arr) => n + arr.filter((t) => t.done).length, 0);
+  if (part === 'left') {
+    return `<div class="year-page-head">
+        <span class="year-month-title">${day.getMonth() + 1} 月 | 本月第${weekOfMonth(day)}周 · 周记</span>
+        <span class="year-page-count">第${isoWeek(weekStart)}周 · ${weekStart.getFullYear()}</span>
+      </div>
+      <div class="yb-days">${rows}</div>`;
+  }
   return `<div class="year-page-head">
-      <span class="year-month-title">${day.getMonth() + 1} 月 | 本月第${weekOfMonth(day)}周</span>
-      <span class="year-page-count">第${isoWeek(weekStart)}周 · ${weekStart.getFullYear()}</span>
+      <span class="year-month-title">${weekStart.getMonth() + 1} 月 ${weekStart.getDate()} — ${addDays(weekStart, 6).getDate()} 日</span>
+      <span class="year-page-count">${done}/${total} 完成</span>
     </div>
     <div class="yb-days">${rows}</div>`;
+}
+
+function monthSummaryData(day) {
+  const year = day.getFullYear();
+  const month = day.getMonth();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const allTasks = [];
+  const fixedSeries = new Map();
+  for (let d = 1; d <= daysInMonth; d++) {
+    const date = new Date(year, month, d);
+    const key = dateKey(date);
+    ensureFixedForDate(date);
+    const data = getWeekData(weekKeyOf(date));
+    const tasks = data.days[(date.getDay() + 6) % 7] || [];
+    for (const t of tasks) allTasks.push(t);
+    for (const def of activeFixedDefs(key)) {
+      if (!fixedSeries.has(def.seriesId)) {
+        fixedSeries.set(def.seriesId, { text: def.text, done: 0, total: 0 });
+      }
+      const g = fixedSeries.get(def.seriesId);
+      g.text = def.text;
+      g.total++;
+      const inst = tasks.find((t) => t.fixed && t.fixedId === def.id);
+      if (inst && inst.done) g.done++;
+    }
+  }
+  const total = allTasks.length;
+  const done = allTasks.filter((t) => t.done).length;
+  const groups = new Map();
+  for (const t of allTasks) {
+    if (!groups.has(t.text)) groups.set(t.text, { text: t.text, done: 0, total: 0 });
+    const g = groups.get(t.text);
+    g.total++;
+    if (t.done) g.done++;
+  }
+  const lowest = Array.from(groups.values()).sort((a, b) => a.done - b.done || b.total - a.total).slice(0, 3);
+  const fixed = Array.from(fixedSeries.values()).sort((a, b) => (a.done / (a.total || 1)) - (b.done / (b.total || 1)));
+  return { year, month, daysInMonth, total, done, lowest, fixed };
+}
+
+function monthPageHTML(day) {
+  const s = monthSummaryData(day);
+  const pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
+  const lowestHTML = s.lowest.length
+    ? s.lowest.map((g) => `<div class="yb-low-item"><span>${esc(g.text)}</span><span>${g.done}/${g.total}</span></div>`).join('')
+    : `<div class="year-empty small">本月还没有计划</div>`;
+  const fixedHTML = s.fixed.length
+    ? s.fixed.map((g) => {
+      const p = g.total ? Math.round((g.done / g.total) * 100) : 0;
+      return `<div class="yb-fixed-item">
+        <div class="yb-fixed-head"><span>${esc(g.text)}</span><span>${g.done}/${g.total} 天</span></div>
+        <div class="progress-track"><div class="progress-fill" style="width:${p}%"></div></div>
+      </div>`;
+    }).join('')
+    : `<div class="year-empty small">还没有固定任务<br>在「待安排 → 固定任务」添加</div>`;
+  const left = `<div class="year-page-head">
+      <span class="year-month-title">${s.month + 1} 月 · 月记</span>
+      <span class="year-page-count">${s.year}</span>
+    </div>
+    <div class="yb-month-total">
+      <div class="yb-month-num">${s.done} / ${s.total}</div>
+      <div class="yb-month-label">本月所有计划完成</div>
+    </div>
+    <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+    <div class="yb-section-label" style="margin-top:10px">完成最少的前三个</div>
+    <div class="yb-low-list">${lowestHTML}</div>`;
+  const right = `<div class="year-page-head">
+      <span class="year-month-title">固定任务完成进度</span>
+      <span class="year-page-count">${s.fixed.length} 项</span>
+    </div>
+    <div class="yb-fixed-list">${fixedHTML}</div>`;
+  return { left, right };
 }
 
 function renderYearbook() {
@@ -545,9 +689,16 @@ function renderYearbook() {
   stage.classList.toggle('is-open', yearbookOpen);
   $('#view-yearbook').classList.toggle('cover-mode', !yearbookOpen);
   $('#ybook-open-wrap').classList.toggle('hidden', !yearbookOpen);
-  if (yearbookOpen && yearbookMode === 'week') {
-    $('#year-page-left').innerHTML = weekPageHTML(day);
-    $('#year-page-right').innerHTML = dayPageHTML(day, false);
+  if (!yearbookOpen) {
+    $('#year-page-left').innerHTML = `<div class="year-empty">点击封面翻开</div>`;
+    $('#year-page-right').innerHTML = '';
+  } else if (yearbookMode === 'month') {
+    const m = monthPageHTML(day);
+    $('#year-page-left').innerHTML = m.left;
+    $('#year-page-right').innerHTML = m.right;
+  } else if (yearbookMode === 'week') {
+    $('#year-page-left').innerHTML = weekPageHTML(day, 'left');
+    $('#year-page-right').innerHTML = weekPageHTML(day, 'right');
   } else {
     $('#year-page-left').innerHTML = dayPageHTML(day, true);
     $('#year-page-right').innerHTML = dayPageHTML(addDays(day, 1), true);
@@ -562,9 +713,11 @@ function renderYearbook() {
   if (foot) {
     foot.textContent = !yearbookOpen
       ? '点击封面翻开 · 底部可切换年份'
-      : (yearbookMode === 'week'
-        ? '左滑上一周 · 右滑进入每日完成和日记 · 点日期切换'
-        : '左右滑动书本翻页（两天一组） · 点左/右页写日记');
+      : (yearbookMode === 'month'
+        ? '这是本月月记 · 左右滑动进入本周周记'
+        : (yearbookMode === 'week'
+          ? '周记：每天有哪些计划 · 左滑回月记，右滑进入每天天记'
+          : '每天天记 · 左右滑动按两天翻页'));
   }
 }
 
@@ -577,13 +730,13 @@ function openYearbook() {
     yearbookDate = new Date(yearbookDate.getFullYear(), today.getMonth(), Math.min(today.getDate(), maxDay));
   }
   yearbookOpen = true;
-  yearbookMode = 'week';
+  yearbookMode = 'month';
   renderYearbook();
 }
 
 function closeYearbook() {
   yearbookOpen = false;
-  yearbookMode = 'week';
+  yearbookMode = 'month';
   renderYearbook();
 }
 
@@ -596,11 +749,34 @@ function flipYearbook(delta) {
   void book.offsetWidth;
   book.classList.add('flipping');
   setTimeout(() => {
-    if (yearbookMode === 'week') {
-      if (delta > 0) yearbookMode = 'day';
-      else yearbookDate = addDays(yearbookDate, -7);
+    const day = yearbookDate;
+    if (yearbookMode === 'month') {
+      if (delta > 0) {
+        yearbookMode = 'week';
+      } else {
+        const pm = new Date(day.getFullYear(), day.getMonth() - 1, 1);
+        const maxDay = new Date(pm.getFullYear(), pm.getMonth() + 1, 0).getDate();
+        yearbookDate = new Date(pm.getFullYear(), pm.getMonth(), Math.min(day.getDate(), maxDay));
+      }
+    } else if (yearbookMode === 'week') {
+      if (delta > 0) {
+        yearbookMode = 'day';
+        yearbookDate = getMonday(day);
+      } else {
+        yearbookMode = 'month';
+      }
     } else {
-      yearbookDate = addDays(yearbookDate, delta * 2);
+      if (delta < 0 && dateKey(day) === dateKey(getMonday(day))) {
+        yearbookMode = 'week';
+      } else {
+        const next = addDays(day, delta * 2);
+        if (next.getMonth() !== day.getMonth()) {
+          yearbookDate = new Date(next.getFullYear(), next.getMonth(), 1);
+          yearbookMode = 'month';
+        } else {
+          yearbookDate = next;
+        }
+      }
     }
     renderYearbook();
   }, 180);
@@ -610,6 +786,7 @@ function flipYearbook(delta) {
 function setYearbookYear(year) {
   const maxDay = new Date(year, yearbookDate.getMonth() + 1, 0).getDate();
   yearbookDate = new Date(year, yearbookDate.getMonth(), Math.min(yearbookDate.getDate(), maxDay));
+  yearbookMode = 'month';
   renderYearbook();
 }
 
@@ -687,9 +864,39 @@ function renderInspiration() {
   </div>`).join('');
 }
 
+/* ---------- 渲染：长期计划 / 固定任务 ---------- */
+function renderLongterm() {
+  const el = $('#longterm-list');
+  if (!el) return;
+  el.innerHTML = state.longTerm.length
+    ? state.longTerm.map((item) => `<div class="long-item" data-id="${item.id}">
+        <span class="long-dot"></span>
+        <span class="long-text">${esc(item.text)}</span>
+        <button class="task-menu" data-long-act="menu" aria-label="更多">⋯</button>
+      </div>`).join('')
+    : `<div class="tray-empty small">写几条未来想做的计划…</div>`;
+}
+
+function renderFixed() {
+  const el = $('#fixed-list');
+  if (!el) return;
+  const todayK = dateKey(startOfDay(new Date()));
+  const defs = activeFixedDefs(todayK);
+  el.innerHTML = defs.length
+    ? defs.map((def) => `<div class="fixed-item" data-series="${def.seriesId}">
+        <span class="fixed-dot"></span>
+        <span class="fixed-text">${esc(def.text)}</span>
+        <span class="fixed-tag">每天</span>
+        <button class="task-menu" data-fixed-act="menu" aria-label="更多">⋯</button>
+      </div>`).join('')
+    : `<div class="tray-empty small">还没有固定任务，写好会从今天开始出现在每一天。</div>`;
+}
+
 /* ---------- 渲染：总入口 ---------- */
 function renderAll() {
   renderWeek();
+  renderLongterm();
+  renderFixed();
   renderLists();
   renderDiary();
   renderYearbook();
@@ -957,15 +1164,22 @@ let longPressFiredAt = 0;
 function initLongPress() {
   document.addEventListener('pointerdown', (e) => {
     const taskEl = e.target.closest('.task');
-    if (!taskEl || e.target.closest('button')) return;
-    longPressStart = { x: e.clientX, y: e.clientY, id: taskEl.dataset.id };
+    const longEl = taskEl ? null : e.target.closest('.long-item');
+    if ((!taskEl && !longEl) || e.target.closest('button')) return;
+    longPressStart = {
+      x: e.clientX,
+      y: e.clientY,
+      id: taskEl ? taskEl.dataset.id : longEl.dataset.id,
+      kind: taskEl ? 'task' : 'long'
+    };
     clearTimeout(longPressTimer);
     longPressTimer = setTimeout(() => {
       if (!longPressStart) return;
       longPressFiredAt = Date.now();
-      const id = longPressStart.id;
+      const { id, kind } = longPressStart;
       longPressStart = null;
-      drawReorderModal(id);
+      if (kind === 'long') drawLongtermReorderModal(id);
+      else drawReorderModal(id);
     }, 520);
   });
   document.addEventListener('pointermove', (e) => {
@@ -983,6 +1197,21 @@ function initLongPress() {
 function openWeekTaskSheet(id) {
   const info = findWeekTask(id);
   if (!info) return;
+  if (info.task.fixed) {
+    showModal(`<h3>${esc(info.task.text)}</h3>
+      <p class="muted">这是固定任务，每天自动出现；修改或删除请在「待安排 → 固定任务」里操作。</p>
+      <div class="sheet-list">
+        <button data-toggle="1">${info.task.done ? '取消完成' : '标记完成'}</button>
+      </div>`, (modal) => {
+      modal.addEventListener('click', (ev) => {
+        const b = ev.target.closest('button[data-toggle]');
+        if (!b) return;
+        hideModal();
+        toggleTask(id, false);
+      });
+    });
+    return;
+  }
   const html = `<h3>${esc(info.task.text)}</h3>
     <p class="muted">点击选择要放到的位置。</p>
     <div class="sheet-list">
@@ -1052,6 +1281,102 @@ function openListTaskSheet(id) {
 }
 
 /* ---------- 清单 / 模板操作 ---------- */
+function openLongtermSheet(id) {
+  const item = state.longTerm.find((x) => x.id === id);
+  if (!item) return;
+  showModal(`<h3>${esc(item.text)}</h3>
+    <div class="sheet-list">
+      <button data-edit="1">编辑文字</button>
+      <button class="danger" data-del="1">删除</button>
+    </div>`, (modal) => {
+    modal.addEventListener('click', (ev) => {
+      const b = ev.target.closest('button');
+      if (!b) return;
+      if (b.dataset.edit) {
+        hideModal();
+        promptModal('编辑长期计划', item.text, '', (text) => {
+          item.text = text;
+          save();
+          renderLongterm();
+        });
+      } else if (b.dataset.del) {
+        hideModal();
+        state.longTerm = state.longTerm.filter((x) => x.id !== id);
+        save();
+        renderLongterm();
+      }
+    });
+  });
+}
+
+function drawLongtermReorderModal(id) {
+  const idx = state.longTerm.findIndex((x) => x.id === id);
+  if (idx < 0) { hideModal(); return; }
+  const items = state.longTerm.map((item, i) => `<div class="reorder-item${i === idx ? ' current' : ''}">
+      <span class="reorder-index">${i + 1}</span>
+      <span class="reorder-text">${esc(item.text)}</span>
+      <button type="button" data-move-up="${item.id}" aria-label="上移" ${i === 0 ? 'disabled' : ''}>↑</button>
+      <button type="button" data-move-down="${item.id}" aria-label="下移" ${i === state.longTerm.length - 1 ? 'disabled' : ''}>↓</button>
+    </div>`).join('');
+  showModal(`<h3>调整长期计划顺序</h3>
+    <p class="muted">用 ↑ ↓ 调整先后顺序。</p>
+    <div class="reorder-list">${items}</div>
+    <div class="modal-actions"><button type="button" class="primary" data-close>完成</button></div>`, (modal) => {
+    modal.addEventListener('click', (ev) => {
+      const b = ev.target.closest('button[data-move-up],button[data-move-down]');
+      if (!b) return;
+      const up = b.dataset.moveUp !== undefined;
+      const itemId = up ? b.dataset.moveUp : b.dataset.moveDown;
+      const i = state.longTerm.findIndex((x) => x.id === itemId);
+      if (i < 0) return;
+      const swap = up ? i - 1 : i + 1;
+      if (swap < 0 || swap >= state.longTerm.length) return;
+      [state.longTerm[i], state.longTerm[swap]] = [state.longTerm[swap], state.longTerm[i]];
+      save();
+      renderLongterm();
+      drawLongtermReorderModal(id);
+    });
+    modal.querySelector('[data-close]').addEventListener('click', hideModal);
+  });
+}
+
+function openFixedSheet(seriesId) {
+  const todayK = dateKey(startOfDay(new Date()));
+  const def = activeFixedDefs(todayK).find((d) => d.seriesId === seriesId);
+  if (!def) return;
+  showModal(`<h3>${esc(def.text)}</h3>
+    <p class="muted">固定任务每天自动出现；修改或删除只影响今天及以后的日期。</p>
+    <div class="sheet-list">
+      <button data-edit="1">编辑（今天及以后）</button>
+      <button class="danger" data-del="1">删除（今天及以后）</button>
+    </div>`, (modal) => {
+    modal.addEventListener('click', (ev) => {
+      const b = ev.target.closest('button');
+      if (!b) return;
+      const finish = () => {
+        save();
+        ensureFixedForWeek(getMonday(new Date()));
+        renderAll();
+      };
+      if (b.dataset.edit) {
+        hideModal();
+        promptModal('编辑固定任务', def.text, '', (text) => {
+          closeFixedSeries(seriesId, todayK);
+          state.fixed.push({
+            id: uid(), seriesId, text,
+            startDate: todayK, endDate: null, createdAt: Date.now()
+          });
+          finish();
+        });
+      } else if (b.dataset.del) {
+        hideModal();
+        closeFixedSeries(seriesId, todayK);
+        finish();
+      }
+    });
+  });
+}
+
 function importTemplate(templateId) {
   const t = TEMPLATES.find((x) => x.id === templateId);
   if (!t) return;
@@ -1087,7 +1412,7 @@ function switchTab(tab) {
   if (tab === 'diary') renderDiary();
   if (tab === 'yearbook') {
     yearbookOpen = false;
-    yearbookMode = 'week';
+    yearbookMode = 'month';
     yearbookDate = startOfDay(new Date());
     renderYearbook();
   }
@@ -1480,16 +1805,13 @@ function bindEvents() {
   });
   $('#yearbook-book').addEventListener('click', (e) => {
     if (Date.now() - yearbookFlipAt < 600) return;
+    if (yearbookMode === 'month') return;
     if (yearbookMode === 'week') {
       const dayEl = e.target.closest('.yb-week-day');
       if (dayEl && dayEl.dataset.date) {
+        yearbookMode = 'day';
         yearbookDate = parseDateKey(dayEl.dataset.date);
         renderYearbook();
-        return;
-      }
-      if (e.target.closest('#year-page-right')) {
-        diaryDate = yearbookDate;
-        switchTab('diary');
       }
       return;
     }
@@ -1530,6 +1852,35 @@ function bindEvents() {
     input.value = '';
     save();
     renderWeek();
+    input.focus();
+  });
+
+  $('#longterm-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = $('#longterm-input');
+    const text = input.value.trim();
+    if (!text) return;
+    state.longTerm.push({ id: uid(), text, createdAt: Date.now() });
+    input.value = '';
+    save();
+    renderLongterm();
+    input.focus();
+  });
+
+  $('#fixed-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = $('#fixed-input');
+    const text = input.value.trim();
+    if (!text) return;
+    const todayK = dateKey(startOfDay(new Date()));
+    state.fixed.push({
+      id: uid(), seriesId: uid(), text,
+      startDate: todayK, endDate: null, createdAt: Date.now()
+    });
+    input.value = '';
+    save();
+    ensureFixedForWeek(getMonday(new Date()));
+    renderAll();
     input.focus();
   });
 
@@ -1635,6 +1986,19 @@ function bindEvents() {
     const dayAdd = e.target.closest('.day-add');
     if (dayAdd) {
       addTaskToDay(Number(dayAdd.dataset.day));
+      return;
+    }
+
+    const longMenu = e.target.closest('[data-long-act="menu"]');
+    if (longMenu) {
+      const item = longMenu.closest('.long-item');
+      if (item) openLongtermSheet(item.dataset.id);
+      return;
+    }
+    const fixedMenu = e.target.closest('[data-fixed-act="menu"]');
+    if (fixedMenu) {
+      const item = fixedMenu.closest('.fixed-item');
+      if (item) openFixedSheet(item.dataset.series);
       return;
     }
 

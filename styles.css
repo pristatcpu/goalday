@@ -250,7 +250,7 @@ input,textarea{font-family:inherit;color:inherit;}
   color:var(--muted);margin:4px 0 10px;
 }
 .tray-list{
-  min-height:190px;display:flex;flex-direction:column;gap:4px;
+  min-height:120px;display:flex;flex-direction:column;gap:4px;
   padding:2px;border-radius:8px;
 }
 .tray-list.drag-over{background:rgba(201,168,106,.14);}
@@ -591,7 +591,7 @@ input,textarea{font-family:inherit;color:inherit;}
   .page-flip{width:100%;}
   .day-row{grid-template-columns:44px 1fr;}
   .task{font-size:13px;padding:5px 6px;}
-  .tray-list{min-height:300px;}
+  .tray-list{min-height:160px;}
   .diary-layout{grid-template-columns:1fr;}
   .diary-page textarea{min-height:230px;}
   .inspo-grid{grid-template-columns:1fr 1fr;gap:9px;}
@@ -876,3 +876,61 @@ input,textarea{font-family:inherit;color:inherit;}
   font-size:15px;line-height:1;cursor:pointer;
 }
 .reorder-item button:disabled{opacity:.25;cursor:default;}
+
+/* ===== 待安排：长期计划 / 固定任务 ===== */
+.extra-section{
+  margin-top:12px;padding-top:9px;border-top:1px solid var(--line);
+}
+.extra-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:5px;}
+.extra-head .page-title{font-size:8px;}
+.longterm-list,.fixed-list{display:flex;flex-direction:column;gap:4px;margin-bottom:4px;}
+.long-item,.fixed-item{
+  display:flex;align-items:center;gap:6px;padding:5px 6px;
+  border:1px solid transparent;border-radius:7px;
+  background:rgba(255,255,255,.42);font-size:11.5px;line-height:1.4;
+}
+.long-item:hover,.fixed-item:hover{background:#fff;border-color:var(--line);}
+.long-dot,.fixed-dot{
+  width:7px;height:7px;border-radius:50%;flex:none;
+  background:var(--accent-2);
+}
+.fixed-dot{background:var(--gold);}
+.long-text,.fixed-text{flex:1;min-width:0;word-break:break-word;}
+.fixed-tag{
+  flex:none;font-family:var(--sans);font-size:8.5px;color:var(--muted);
+  border:1px solid var(--line);border-radius:999px;padding:1px 5px;
+}
+.fixed-badge{
+  flex:none;font-family:var(--sans);font-size:8px;color:var(--accent);
+  border:1px solid rgba(168,94,63,.25);border-radius:999px;padding:1px 4px;
+}
+.tray-empty.small{padding:12px 6px;font-size:10.5px;}
+@media (max-width:760px){
+  .long-item,.fixed-item{font-size:11px;}
+}
+
+/* ===== 年记：月记 / 周记 ===== */
+.yb-month-total{text-align:center;padding:8px 0 2px;}
+.yb-month-num{font-family:var(--serif);font-size:28px;font-weight:600;color:var(--accent);line-height:1.1;}
+.yb-month-label{font-family:var(--sans);font-size:10px;color:var(--muted);margin-top:2px;}
+.yb-low-list,.yb-fixed-list{display:flex;flex-direction:column;gap:6px;}
+.yb-low-item{
+  display:flex;justify-content:space-between;align-items:center;gap:8px;
+  padding:5px 7px;border:1px solid var(--line);border-radius:7px;
+  background:rgba(255,255,255,.5);font-size:10.5px;color:var(--ink-soft);
+}
+.yb-low-item span:last-child{font-family:var(--sans);font-size:9.5px;color:var(--accent);}
+.yb-fixed-item{border-bottom:1px dashed var(--line);padding-bottom:6px;}
+.yb-fixed-item:last-child{border-bottom:none;}
+.yb-fixed-head{
+  display:flex;justify-content:space-between;align-items:baseline;gap:6px;
+  font-size:10.5px;color:var(--ink-soft);margin-bottom:3px;
+}
+.yb-fixed-head span:last-child{font-family:var(--sans);font-size:9px;color:var(--muted);flex:none;}
+.yb-fixed-item .progress-track{margin:2px 0 0;}
+.yb-week-day{cursor:pointer;}
+@media (max-width:760px){
+  .yb-month-num{font-size:24px;}
+  .yb-low-item{font-size:9.5px;padding:4px 5px;}
+  .yb-fixed-head{font-size:9.5px;}
+}
